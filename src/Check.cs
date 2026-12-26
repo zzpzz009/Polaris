@@ -45,6 +45,12 @@ internal static class Check
             if(mode=="--smoke"){
                 Directory.CreateDirectory(inbox);
                 Alerts.Examples(inbox,Application.ExecutablePath);
+                var codex=Client.All.Single(app=>app.Id=="codex");
+                string CodexCommand(string path,string evt)=>Alerts.Template(codex,path)["hooks"]![evt]![0]!["hooks"]![0]!["command"]!.GetValue<string>();
+                foreach(var evt in new[]{"Stop","PermissionRequest"}){
+                    Require(CodexCommand(@"C:\Apps\AIWorkspace.exe",evt)==@"C:\Apps\AIWorkspace.exe --notify codex","PowerShell command path");
+                    Require(CodexCommand(@"C:\My Apps\AIWorkspace.exe",evt)=="\"C:\\My Apps\\AIWorkspace.exe\" --notify codex","quoted command path");
+                }
                 foreach(var app in Client.All){
                     var target=Path.Combine(inbox,"sample.json");
                     var example=Alerts.Template(app,Application.ExecutablePath);

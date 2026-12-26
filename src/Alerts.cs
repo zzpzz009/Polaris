@@ -102,7 +102,10 @@ internal static class Alerts
     {
         if (!Path.IsPathFullyQualified(exe) || exe.IndexOfAny(['"', '%', '!', '\r', '\n', '$', '\x60']) >= 0)
             throw new ArgumentException("请使用不含引号、换行或 shell 展开字符的程序绝对路径。");
-        var codex = new { type = "command", command = $"\"{exe}\" --notify codex", timeout = 5, @async = true };
+        // A quoted path alone is a string expression in PowerShell, not a command.
+        var codexExe = exe.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '\\' or '/' or '.' or '-' or '_')
+            ? exe : $"\"{exe}\"";
+        var codex = new { type = "command", command = $"{codexExe} --notify codex", timeout = 5, @async = true };
         var claude = new { type = "command", command = exe, args = new[] { "--notify", "claude" }, timeout = 5, @async = true };
         var google = new { type = "command", command = $"call \"{exe}\" --notify antigravity", timeout = 5 };
         var codexGroup = new[] { new { hooks = new[] { codex } } };
@@ -162,8 +165,9 @@ internal static class Alerts
             https://antigravity.google/docs/hooks/
 
             Windows 命令与回退
-            Codex 示例按 cmd.exe 引号规则写，Antigravity 使用 cmd.exe 的 call。保留含空格路径两端的双引号。
-            若 Codex 实际使用 PowerShell，改为 & '程序绝对路径' --notify codex，路径内单引号写两次。
+            Codex 的简单路径可在 PowerShell 和 cmd.exe 中直接运行。含空格等字符的路径按 cmd.exe 规则加双引号。
+            若 Codex 使用 PowerShell 且路径带引号，改为 & '程序绝对路径' --notify codex，路径内单引号写两次。
+            Antigravity 使用 cmd.exe 的 call。保留含空格路径两端的双引号。
             Bash 请换用兼容路径并用单引号包裹。写入 JSON 时反斜线和双引号必须转义，Claude 的 args 形式无需额外引号。
             只在支持对应事件和命令格式的版本中使用。组织策略、远程执行和旧版本可能限制通知，请勿绕过策略。
             要停用，删除本次追加的处理器或 AIWorkspace 项，保留其他修改，再重启。无其他修改时也可恢复备份。
