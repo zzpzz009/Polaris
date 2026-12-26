@@ -47,10 +47,13 @@ internal static class Check
                 Alerts.Examples(inbox,Application.ExecutablePath);
                 foreach(var app in Client.All){
                     var target=Path.Combine(inbox,"sample.json");
-                    var example=Path.Combine(inbox,app.Id+".example.json");
+                    var example=Alerts.Template(app,Application.ExecutablePath);
                     string original=app.Id=="antigravity"?"""{"other":{"Stop":[]}}""":"""{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"old"}]}]},"keep":true}""";
                     File.WriteAllText(target,original);
+                    Require(Integration.Inspect(target,example)==Integration.State.NotConfigured,"false positive integration");
                     Integration.Change(target,example,false);
+                    Require(Integration.Inspect(target,example)==Integration.State.Configured,"hook missing");
+                    Require(Integration.Inspect(target,Alerts.Template(app,Path.Combine(inbox,"AIWorkspace.exe")))==Integration.State.Partial,"wrong exe");
                     var modified=File.ReadAllText(target);
                     Require(modified.Contains("--notify") && modified.Contains(app.Id) && modified.Contains(app.Id=="antigravity"?"other":"old"),"config merge");
                     File.AppendAllText(target," ");
@@ -117,13 +120,26 @@ internal static class Check
                 Directory.CreateDirectory(inbox);
                 if(mode=="--smoke"){
                     void Send(string id,string payload){
-                        using var receiver=Process.Start(new ProcessStartInfo(Application.ExecutablePath,
-                            $"--sample {Path.GetFileName(inbox)} {id}"){UseShellExecute=false,RedirectStandardInput=true,CreateNoWindow=true})!;
+                        // Use the exported command format, routing only the output to the isolated test inbox.
+                        var template=Alerts.Template(Client.All.Single(c=>c.Id==id),Application.ExecutablePath);
+                        var command=(id=="antigravity"?template["AIWorkspace"]!["Stop"]![0]:
+                            template["hooks"]!["Stop"]![0]!["hooks"]![0])!;
+                        string sample="--sample "+Path.GetFileName(inbox);
+                        string exe=command["command"]!.GetValue<string>();
+                        var start=id=="claude"
+                            ? new ProcessStartInfo(exe,sample+" "+command["args"]![1]!.GetValue<string>())
+                            : new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),
+                                "/D /S /C \""+exe.Replace("--notify",sample)+"\"");
+                        start.UseShellExecute=false;start.RedirectStandardInput=true;start.CreateNoWindow=true;
+                        start.StandardInputEncoding=new System.Text.UTF8Encoding(false);
+                        using var receiver=Process.Start(start)!;
                         receiver.StandardInput.Write(payload);receiver.StandardInput.Close();
                         Require(receiver.WaitForExit(5000)&&receiver.ExitCode==0,"hook receiver");
                     }
-                    Send("claude","""{"session_id":"x","hook_event_name":"StopFailure"}""");
-                    Send("antigravity","""{"conversationId":"test","hookEventName":"Stop","fullyIdle":true,"terminationReason":"NO_TOOL_CALL"}""");
+                    Send("claude","""{"session_id":"x","hook_event_name":"StopFailure","cwd":"C:/confidential/Project-X","last_assistant_message":"private words"}""");
+                    Send("claude","""{"session_id":"y","hook_event_name":"Notification","notification_type":"idle_prompt"}""");
+                    Send("antigravity","""{"conversationId":"test","hookEventName":"Stop","fullyIdle":false,"terminationReason":"NO_TOOL_CALL"}""");
+                    Send("antigravity","""{"conversationId":"test","hookEventName":"Stop","fullyIdle":true,"terminationReason":"NO_TOOL_CALL","workspacePaths":["C:/hidden/Project-Y"]}""");
                     Send("codex","""{"session_id":"a","hook_event_name":"Stop"}""");
                     for(int i=0;i<2;i++)Send("codex","""{"session_id":"b","hook_event_name":"PermissionRequest"}""");
                 }else{
@@ -133,9 +149,35 @@ internal static class Check
                 Require(shell.Feed.Read()==4 && shell.Feed.Items.All(n=>n.Unread),"alert/dedup");
                 shell.DrawFeed();
                 var selected=shell.Feed.Items.Single(n=>n.Kind=="permission");
+                Require(Shell.ToAlert(shell.Feed.Items,0).First()==selected,"batch priority");
+                Require(Shell.ToAlert(shell.Feed.Items,1).Length==2 && Shell.ToAlert(shell.Feed.Items,2).Length==0,"notification modes");
+                if(mode=="--smoke"){
+                    Require(shell.Feed.Items.Single(n=>n.Client.Id=="claude").Project=="Project-X","project label");
+                    string persisted=File.ReadAllText(Path.Combine(inbox,"history.json"));
+                    Require(!persisted.Contains("private words") && !persisted.Contains("confidential"),"private content leaked");
+                    Require(shell.Feed.Items.Single(n=>n.Client.Id=="antigravity").Project=="Project-Y","workspace label");
+                    using var snapshot=new Bitmap(shell.Width,shell.Height);
+                    shell.DrawToBitmap(snapshot,new Rectangle(Point.Empty,snapshot.Size));
+                    snapshot.Save(Path.Combine(dir,"notifications.png"));
+                }
                 shell.OpenNote(selected);Pump();
                 Require(!selected.Unread && shell.Feed.Items.Count(n=>n.Unread)==3 && Windows.IsWindowVisible(targets[Client.All[0]]),"notification navigation");
                 output.WriteLine("3 clients / 4 alerts / dedup / one read / navigation PASS");
+                var restored=new Feed(inbox);
+                Require(restored.Items.Count==4 && restored.Items.Count(n=>n.Unread)==3,"restart after read");
+                restored.MarkAllRead();
+                restored=new Feed(inbox);
+                Require(restored.Items.Count==4 && restored.Items.All(n=>!n.Unread),"read all after restart");
+                restored.ClearRead();
+                Require(new Feed(inbox).Items.Count==0,"clear read");
+                output.WriteLine("priority + mute + saved read state + restart + clear PASS");
+                var turns=new Feed(inbox);
+                var t=DateTime.Now;
+                Require(turns.Add(Client.All[0],"permission","turns",t) &&
+                    turns.Add(Client.All[0],"done","turns",t.AddSeconds(1)) &&
+                    turns.Add(Client.All[0],"permission","turns",t.AddSeconds(2)) &&
+                    turns.Items[0].Unread && !turns.Items[^1].Unread,"second permission across turns");
+                output.WriteLine("second permission across turns survives debounce PASS");
                 pass=true;
             }finally{
                 shell.Close();Pump(400);

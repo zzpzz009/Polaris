@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Workspace;
 
@@ -26,7 +27,8 @@ internal static class Alerts
             var temp = path + ".tmp";
             try
             {
-                File.WriteAllText(temp, $"{evt.App}|{evt.Kind}|{evt.Key}");
+                var project = Convert.ToBase64String(Encoding.UTF8.GetBytes(evt.Project));
+                File.WriteAllText(temp, $"{evt.App}|{evt.Kind}|{evt.Key}|{project}");
                 File.Move(temp, path + ".evt");
             }
             finally { File.Delete(temp); }
@@ -35,7 +37,7 @@ internal static class Alerts
         return 0;
     }
 
-    public static (string App, string Kind, string Key)? Parse(string app, string json)
+    public static (string App, string Kind, string Key, string Project)? Parse(string app, string json)
     {
         if (app is not ("codex" or "claude" or "antigravity") || string.IsNullOrEmpty(json) || json.Length > MaxChars)
             return null;
@@ -65,7 +67,7 @@ internal static class Alerts
                 ("claude", "Notification") => Get("notification_type") switch
                 {
                     "permission_prompt" => "permission",
-                    "idle_prompt" or "elicitation_dialog" or "elicitation_url_dialog" or "agent_needs_input" => "input",
+                    "elicitation_dialog" or "elicitation_url_dialog" or "agent_needs_input" => "input",
                     "agent_completed" => "done",
                     _ => null
                 },
@@ -80,12 +82,41 @@ internal static class Alerts
             };
             if (kind is null) return null;
             var hash = SHA256.HashData(Encoding.UTF8.GetBytes(app + "|" + id));
-            return (app, kind, Convert.ToHexStringLower(hash.AsSpan(0, 8)));
+            var cwd = Get("cwd");
+            if (google && root.TryGetProperty("workspacePaths", out var paths) &&
+                paths.ValueKind == JsonValueKind.Array && paths.GetArrayLength() > 0 &&
+                paths[0].ValueKind == JsonValueKind.String) cwd = paths[0].GetString();
+            var project = Path.GetFileName(cwd?.TrimEnd('/', '\\')) ?? "";
+            if (project.Length > 80 || project is "." or ".." || project.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                project.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
+                project = "";
+            return (app, kind, Convert.ToHexStringLower(hash.AsSpan(0, 8)), project);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
         {
             return null;
         }
+    }
+
+    internal static JsonObject Template(Client app, string exe)
+    {
+        if (!Path.IsPathFullyQualified(exe) || exe.IndexOfAny(['"', '%', '!', '\r', '\n', '$', '\x60']) >= 0)
+            throw new ArgumentException("请使用不含引号、换行或 shell 展开字符的程序绝对路径。");
+        var codex = new { type = "command", command = $"\"{exe}\" --notify codex", timeout = 5, @async = true };
+        var claude = new { type = "command", command = exe, args = new[] { "--notify", "claude" }, timeout = 5, @async = true };
+        var google = new { type = "command", command = $"call \"{exe}\" --notify antigravity", timeout = 5 };
+        var codexGroup = new[] { new { hooks = new[] { codex } } };
+        var claudeGroup = new[] { new { hooks = new[] { claude } } };
+        object settings = app.Id switch
+        {
+            "codex" => new { hooks = new { Stop = codexGroup, PermissionRequest = codexGroup } },
+            "claude" => new { hooks = new { Stop = claudeGroup, StopFailure = claudeGroup, PermissionRequest = claudeGroup,
+                Notification = new[] { new { matcher = "^(elicitation_dialog|elicitation_url_dialog|agent_needs_input)$", hooks = new[] { claude } } }
+            } },
+            "antigravity" => new { AIWorkspace = new { Stop = new[] { google } } },
+            _ => throw new ArgumentException("未知通知来源")
+        };
+        return JsonSerializer.SerializeToNode(settings)!.AsObject();
     }
 
     public static void Examples(string folder, string exe)
@@ -101,25 +132,13 @@ internal static class Alerts
             using var output = new StreamWriter(new FileStream(Path.Combine(folder, file), FileMode.CreateNew));
             output.Write(text);
         }
-        void Json(string file, object config) =>
-            Write(file, JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true }));
-
-        var codex = new { type = "command", command = $"\"{exe}\" --notify codex", timeout = 5, @async = true };
-        var claude = new { type = "command", command = exe, args = new[] { "--notify", "claude" }, timeout = 5, @async = true };
-        var google = new { type = "command", command = $"call \"{exe}\" --notify antigravity", timeout = 5 };
-        var codexGroup = new[] { new { hooks = new[] { codex } } };
-        var claudeGroup = new[] { new { hooks = new[] { claude } } };
-
-        Json("codex.example.json", new { hooks = new { Stop = codexGroup, PermissionRequest = codexGroup } });
-        Json("claude.example.json", new { hooks = new { Stop = claudeGroup, StopFailure = claudeGroup,
-            Notification = new[] { new { matcher = "^(permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|agent_completed)$", hooks = new[] { claude } } }
-        } });
-        Json("antigravity.example.json", new { AIWorkspace = new { Stop = new[] { google } } });
+        foreach (var app in Client.All)
+            Write(app.Id + ".example.json", Template(app, exe).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 
         Write("说明.txt", """
             Windows 本机通知示例
             导出不会自动启用通知。请先固定本程序位置，备份目标文件，检查每条命令。仅使用可信的本机程序，
-            Hook 以当前用户权限运行，可能收到完整输入。程序只在本机保存应用、类别和会话短摘要，
+            Hook 以当前用户权限运行，可能收到完整输入。程序只在本机保存应用、类别、工作目录末级名称和会话短摘要，
             不保存消息原文、不读取会话文件、不联网、不作授权决定。超过 1048576 个 UTF-16 代码单元的事件会忽略。
             只选需要的客户端，按下列方式手工合并，保留已有设置和其他处理器，避免在多个层级重复注册。
             以下 ~ 表示当前用户主目录。重启客户端或新建本地会话后检查。全局设置也可能影响同机 CLI。
@@ -132,7 +151,7 @@ internal static class Alerts
 
             Claude Code 本地会话（claude.example.json）
             合并到 ~/.claude/settings.json 的 hooks，同样追加数组项。Stop 和 StopFailure 分别提示结束和错误，
-            Notification 仅接收列出的授权、等待输入和完成提醒。仅适用于支持 args 直接执行及异步 Hook 的版本。
+            PermissionRequest 提示授权，Notification 提示等待输入。仅适用于支持 args 直接执行及异步 Hook 的版本。
             不覆盖普通聊天或云端会话。检查 /hooks 中的生效情况。
             https://code.claude.com/docs/en/hooks
 

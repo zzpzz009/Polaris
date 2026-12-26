@@ -5,3 +5,6 @@
 *.user
 *.zip
 *.log
+/tests/bin/
+/tests/obj/
+/tests/runs/

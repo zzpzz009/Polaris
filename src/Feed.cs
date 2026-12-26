@@ -1,0 +1,205 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Workspace;
+
+internal sealed record Note(Client Client,string Kind,string Key,DateTime Time)
+{
+    internal bool Unread=true;
+    internal string Project { get; init; }="";
+    internal int Priority=>Kind switch{
+        "permission" or "input"=>2,"error" or "attention"=>1,_=>0};
+    internal string Title=>Kind switch{
+        "done"=>"本轮已结束","input"=>"等待输入","error"=>"执行异常",
+        "permission"=>"等待授权",_=>"客户端请求关注"};
+}
+
+internal sealed class Feed
+{
+    const int Limit=200;
+    static readonly UTF8Encoding Utf8=new(false,true);
+    readonly string inbox,state;
+    readonly Queue<string> seen=new();
+    bool loaded,dirty,full;
+    string warning="",recovery="";
+    internal string Warning=>warning!="" ? warning :
+        full && Items.Count==Limit && Items.All(n=>n.Unread) ? "未读通知已满，请先处理部分通知" : recovery;
+    internal readonly List<Note> Items=[];
+
+    internal Feed(string inbox){
+        this.inbox=inbox;
+        state=Path.Combine(inbox,"history.json");
+        Restore();
+    }
+
+    static Note? Parse(string text,DateTime time){
+        var p=text.Split('|');
+        if(p.Length is not (3 or 4) || Client.All.FirstOrDefault(c=>c.Id==p[0]) is not Client app ||
+            p[1] is not ("done" or "error" or "permission" or "input" or "attention") ||
+            (p[1]!="attention" && p[2]=="") || p[2].Length>64 ||
+            p[2].Any(c=>!char.IsAsciiLetterOrDigit(c) && c!='-' && c!='_'))return null;
+        string project=p.Length==4 ? Utf8.GetString(Convert.FromBase64String(p[3])) : "";
+        if(project.Length>80 || project is "." or ".." || project.Any(char.IsControl) ||
+            project.IndexOfAny(Path.GetInvalidFileNameChars())>=0)return null;
+        return new(app,p[1],p[2],time){Project=project};
+    }
+
+    // True means consumed (including duplicates). Leave overflow on disk until space opens.
+    bool Accept(Note note,out bool added){
+        added=false;
+        var session=Items.Where(n=>n.Client==note.Client && n.Key==note.Key);
+        if(note.Kind is "done" or "error"){
+            foreach(var n in session.Where(n=>n.Unread && n.Priority==2 && n.Time<=note.Time)){
+                n.Unread=false;
+                dirty=true;
+            }
+        }
+        if(session.Any(n=>n.Unread && n.Kind==note.Kind &&
+            Math.Abs((n.Time-note.Time).TotalSeconds)<4 &&
+            !session.Any(step=>step.Kind!=note.Kind && step.Time>n.Time && step.Time<=note.Time)))return true;
+        if(note.Priority==2 && session.Any(n=>n.Kind is "done" or "error" && n.Time>=note.Time))
+            note.Unread=false;
+        if(Items.Count==Limit){
+            int i=Items.FindLastIndex(n=>!n.Unread);
+            if(i<0){full=true;return false;}
+            Items.RemoveAt(i);
+        }
+        int index=Items.FindIndex(n=>n.Time<=note.Time);
+        Items.Insert(index<0 ? Items.Count : index,note);
+        added=dirty=true;
+        return true;
+    }
+
+    internal bool Add(Client client,string kind,string key,DateTime time){
+        string line=$"{client.Id}|{kind}|{key}";
+        if(line.Count(c=>c=='|')!=2 || Parse(line,time) is not Note note)return false;
+        if(loaded && Accept(note,out bool added)){Save();return added;}
+        try{
+            Directory.CreateDirectory(inbox);
+            var file=Path.Combine(inbox,Guid.NewGuid()+".evt");
+            File.WriteAllText(file,line);
+            File.SetLastWriteTime(file,time);
+        }catch(Exception e) when(IsIO(e)){warning="无法暂存新通知，请检查收件箱权限和磁盘空间";}
+        return false;
+    }
+
+    internal void MarkRead(Note note){
+        if(!note.Unread || !Items.Exists(n=>ReferenceEquals(n,note)))return;
+        note.Unread=false;
+        dirty=true;
+        Save();
+    }
+    internal void MarkAllRead(){
+        if(!Items.Any(n=>n.Unread))return;
+        foreach(var n in Items)n.Unread=false;
+        dirty=true;
+        Save();
+    }
+    internal void ClearRead(){
+        if(Items.RemoveAll(n=>!n.Unread)==0)return;
+        dirty=true;
+        Save();
+    }
+
+    static bool IsIO(Exception e)=>e is IOException or UnauthorizedAccessException;
+    static byte[] ReadBytes(string path,int limit){
+        if(File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException();
+        using var stream=File.OpenRead(path);
+        if(stream.Length>limit)throw new InvalidDataException();
+        byte[] bytes=new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+
+    internal int Read(){
+        if(!loaded && !Restore())return 0;
+        if(!Directory.Exists(inbox)){Save();return 0;}
+        int count=0;
+        full=false;
+        List<string> consumed=[];
+        try{
+            foreach(var file in new DirectoryInfo(inbox).EnumerateFiles("*.evt").OrderBy(f=>f.LastWriteTimeUtc)){
+                try{
+                    if(file.Length>1024 || file.Attributes.HasFlag(FileAttributes.ReparsePoint))continue;
+                    string line=Utf8.GetString(ReadBytes(file.FullName,1024)).TrimStart('\uFEFF').TrimEnd('\r','\n');
+                    if(Parse(line,file.LastWriteTime) is not Note note)continue;
+                    string id=Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(file.Name+"|"+line)),0,16);
+                    if(!seen.Contains(id)){
+                        if(!Accept(note,out bool added))continue;
+                        if(added)count++;
+                        seen.Enqueue(id);
+                        if(seen.Count>Limit*2)seen.Dequeue();
+                        dirty=true;
+                    }
+                    consumed.Add(file.FullName);
+                }catch(Exception e) when(IsIO(e) || e is FormatException or InvalidDataException or DecoderFallbackException){}
+            }
+        }catch(DirectoryNotFoundException){}
+        catch(Exception e) when(IsIO(e)){warning="通知目录暂时无法访问";}
+        if(Save())
+            foreach(string path in consumed)
+                try{File.Delete(path);}catch(Exception e) when(IsIO(e)){}
+        return count;
+    }
+
+    // Persist only validated event fields and short replay IDs, never the client definition.
+    sealed record Row(string Event,DateTime Time,bool Unread);
+    sealed record Snapshot(Row[] Items,string[] Seen);
+    bool Restore(){
+        warning="";
+        foreach(string path in new[]{state,state+".bak"}){
+            try{
+                var bytes=ReadBytes(path,256*1024);
+                var data=JsonSerializer.Deserialize<Snapshot>(bytes);
+                if(data?.Items is not {Length:<=Limit} || data.Seen is not {Length:<=Limit*2} ||
+                    data.Seen.Any(id=>id is not {Length:32} || !id.All(char.IsAsciiHexDigit)))throw new InvalidDataException();
+                List<Note> notes=[];
+                foreach(var row in data.Items){
+                    if(row?.Event==null || Parse(row.Event,row.Time) is not Note n)throw new InvalidDataException();
+                    n.Unread=row.Unread;
+                    notes.Add(n);
+                }
+                Items.AddRange(notes.OrderByDescending(n=>n.Time));
+                foreach(var id in data.Seen)seen.Enqueue(id);
+                dirty=path!=state;
+                if(!dirty){
+                    try{dirty=!bytes.SequenceEqual(ReadBytes(state+".bak",256*1024));}
+                    catch(Exception e) when(IsIO(e) || e is InvalidDataException){dirty=true;}
+                }
+                break;
+            }catch(FileNotFoundException){}
+            catch(DirectoryNotFoundException){}
+            catch(Exception e) when(e is FormatException or InvalidDataException or JsonException or DecoderFallbackException){
+                try{File.Move(path,path+"."+Guid.NewGuid()+".broken");}
+                catch(Exception ex) when(IsIO(ex)){warning="通知记录损坏，暂时无法恢复";return false;}
+                recovery="通知记录损坏，已保留原文件";
+            }
+            catch(Exception e) when(IsIO(e)){warning="暂时无法读取通知记录";return false;}
+        }
+        loaded=true;
+        return true;
+    }
+
+    bool Save(){
+        if(!dirty)return true;
+        try{
+            Directory.CreateDirectory(inbox);
+            var rows=Items.Select(n=>new Row($"{n.Client.Id}|{n.Kind}|{n.Key}|{Convert.ToBase64String(Utf8.GetBytes(n.Project))}",n.Time,n.Unread));
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(new Snapshot(rows.ToArray(),seen.ToArray()));
+            foreach(var path in new[]{state,state+".bak"}){
+                string temp=Path.Combine(inbox,Guid.NewGuid()+".tmp");
+                try{
+                    using(var file=File.Open(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                        file.Write(bytes);
+                        file.Flush(true);
+                    }
+                    File.Move(temp,path,true);
+                }finally{File.Delete(temp);}
+            }
+            dirty=false;
+            warning="";
+            return true;
+        }catch(Exception e) when(IsIO(e)){warning="通知记录尚未保存，稍后重试";return false;}
+    }
+}

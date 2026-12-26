@@ -28,7 +28,7 @@ internal static class Integration
             }else if(el.ValueKind==JsonValueKind.Array)foreach(var x in el.EnumerateArray())Validate(x);
         }
         Validate(doc.RootElement);
-        return JsonNode.Parse(doc.RootElement.GetRawText())!.AsObject();
+        return JsonNode.Parse(doc.RootElement.GetRawText()) as JsonObject ?? throw new InvalidDataException("配置需要 JSON 对象。");
     }
     static byte[] Merge(byte[] original,byte[] example){
         var root=Object(original);
@@ -37,7 +37,7 @@ internal static class Integration
             root.Add("AIWorkspace",extra["AIWorkspace"]!.DeepClone());
         }else{
             if(!root.ContainsKey("hooks"))root.Add("hooks",new JsonObject());
-            var hooks=root["hooks"]!.AsObject();
+            var hooks=root["hooks"] as JsonObject ?? throw new InvalidDataException("现有 hooks 字段格式不支持自动合并。");
             if(hooks.ToJsonString().Contains("--notify",StringComparison.OrdinalIgnoreCase)
                  && hooks.ToJsonString().Contains("AIWorkspace.exe",StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("已存在工作台命令，请检查通知配置。");
@@ -54,10 +54,32 @@ internal static class Integration
             throw new InvalidDataException("仅支持已存在、4 MB 以内的普通 JSON 文件，请使用手动合并。");
         return File.ReadAllBytes(path);
     }
-    internal static void Change(string target,string example,bool undo){
+    internal enum State { NotConfigured, Configured, Partial, Disabled, Missing, Unavailable }
+    internal static State Inspect(string path,JsonObject template){
+        try{
+            if(!File.Exists(path))return State.Missing;
+            var root=Object(Read(path));
+            if(root["disableAllHooks"]?.ToString()=="true")return State.Disabled;
+            if(template.ContainsKey("AIWorkspace")){
+                if(!root.ContainsKey("AIWorkspace"))return State.NotConfigured;
+                return JsonNode.DeepEquals(root["AIWorkspace"],template["AIWorkspace"])?State.Configured:State.Partial;
+            }
+            if(root["hooks"] is not JsonObject hooks)return root.ContainsKey("hooks")?State.Unavailable:State.NotConfigured;
+            if(!hooks.ToJsonString().Contains("AIWorkspace.exe",StringComparison.OrdinalIgnoreCase))return State.NotConfigured;
+            foreach(var (eventName,expected) in template["hooks"]!.AsObject()){
+                if(hooks[eventName] is not JsonArray current ||
+                    !expected!.AsArray().All(item=>current.Any(entry=>JsonNode.DeepEquals(item,entry))))return State.Partial;
+            }
+            return State.Configured;
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or InvalidDataException){
+            return State.Unavailable;
+        }
+    }
+
+    internal static void Change(string target,JsonObject template,bool undo){
         var backup=Backup(target);
         var current=Read(target);
-        var snippet=Read(example);
+        var snippet=JsonSerializer.SerializeToUtf8Bytes(template);
         if(undo){
             var original=Read(backup);
             if(!Merge(original,snippet).SequenceEqual(current))
