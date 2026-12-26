@@ -49,55 +49,90 @@ internal sealed class ConversationTitles
         }
         foreach(string app in keys.Select(k=>k.App).Distinct()){
             try{
-                if(app=="codex"){
-                    var path=Path.Combine(codex,"session_index.jsonl");
-                    using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
-                    using var reader=new StreamReader(file);
-                    while(reader.ReadLine() is string line){
-                        try{
-                            using var doc=JsonDocument.Parse(line);
-                            Put(app,Field(doc.RootElement,"id"),Field(doc.RootElement,"thread_name"),true);
-                        }catch(Exception e) when(e is JsonException or InvalidOperationException){}
-                    }
-                }else if(app=="claude"){
-                    var dirs=from root in new[]{local,roaming}
-                             from client in new[]{"Claude-3p","Claude"}
-                             select Path.Combine(root,client,"claude-code-sessions");
-                    foreach(string dir in dirs.Append(Path.Combine(claude,"sessions"))){
-                        bool desktop=dir.EndsWith("claude-code-sessions",StringComparison.Ordinal);
-                        var options=new EnumerationOptions{RecurseSubdirectories=desktop,MaxRecursionDepth=2,
-                            IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint};
-                        if(!Directory.Exists(dir))continue;
-                        foreach(var file in new DirectoryInfo(dir).EnumerateFiles(desktop?"local_*.json":"*.json",options)){
-                            try{
-                                if(file.Length>2_097_152)continue;
-                                if(!claudeFiles.TryGetValue(file.FullName,out var row)||row.Stamp!=file.LastWriteTimeUtc){
-                                    using var stream=file.Open(FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
-                                    using var doc=JsonDocument.Parse(stream);
-                                    var obj=doc.RootElement;
-                                    row=(file.LastWriteTimeUtc,Field(obj,desktop?"cliSessionId":"sessionId"),
-                                        Field(obj,desktop?"sessionId":"hostSessionId"),Field(obj,desktop?"title":"name"));
-                                    claudeFiles[file.FullName]=row;
-                                }
-                                Put(app,row.Id,row.Title);
-                                Put(app,row.Desktop,row.Title);
-                            }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){}
-                        }
-                    }
-                }else if(app=="antigravity"){
-                    foreach(var dir in new[]{"antigravity","antigravity-ide","antigravity-cli"}){
-                        var file=Path.Combine(profile,".gemini",dir,"conversation_summaries.db");
-                        if(File.Exists(file))ReadGoogle(file,(id,title)=>Put(app,id,title));
-                    }
+                switch(app){
+                    case "codex": ReadCodex((id,title)=>Put(app,id,title,true));break;
+                    case "claude": ReadClaude((id,title)=>Put(app,id,title));break;
+                    case "antigravity": ReadAntigravity((id,title)=>Put(app,id,title));break;
                 }
             }catch(Exception e) when(e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException){}
         }
         return found;
     }
 
-    // Windows includes SQLite. Read only the identifier and title, never preview or message data.
-    static void ReadGoogle(string path,Action<string,string> put){
-        const string query="SELECT conversation_id,title FROM conversation_summaries WHERE length(title)>0";
+    void ReadCodex(Action<string,string> put){
+        ReadPairs(Path.Combine(codex,"state_5.sqlite"),
+            "SELECT id,name FROM threads WHERE archived=0 AND length(name)>0",
+            put);
+        var path=Path.Combine(codex,"session_index.jsonl");
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+        using var reader=new StreamReader(file);
+        while(reader.ReadLine() is string line){
+            try{
+                using var doc=JsonDocument.Parse(line);
+                put(Field(doc.RootElement,"id"),Field(doc.RootElement,"thread_name"));
+            }catch(Exception e) when(e is JsonException or InvalidOperationException){}
+        }
+    }
+
+    void ReadClaude(Action<string,string> put){
+        var dirs=from root in new[]{local,roaming}
+                 from client in new[]{"Claude-3p","Claude"}
+                 select Path.Combine(root,client,"claude-code-sessions");
+        foreach(string dir in dirs.Append(Path.Combine(claude,"sessions"))){
+            bool desktop=dir.EndsWith("claude-code-sessions",StringComparison.Ordinal);
+            var options=new EnumerationOptions{RecurseSubdirectories=desktop,MaxRecursionDepth=2,
+                IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint};
+            if(!Directory.Exists(dir))continue;
+            foreach(var file in new DirectoryInfo(dir).EnumerateFiles(desktop?"local_*.json":"*.json",options)){
+                try{
+                    if(file.Length>2_097_152)continue;
+                    if(!claudeFiles.TryGetValue(file.FullName,out var row)||row.Stamp!=file.LastWriteTimeUtc){
+                        using var stream=file.Open(FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+                        using var doc=JsonDocument.Parse(stream);
+                        var obj=doc.RootElement;
+                        row=(file.LastWriteTimeUtc,Field(obj,desktop?"cliSessionId":"sessionId"),
+                            Field(obj,desktop?"sessionId":"hostSessionId"),Field(obj,desktop?"title":"name"));
+                        claudeFiles[file.FullName]=row;
+                    }
+                    put(row.Id,row.Title);
+                    put(row.Desktop,row.Title);
+                }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){}
+            }
+        }
+    }
+
+    void ReadAntigravity(Action<string,string> put){
+        foreach(var dir in new[]{"antigravity","antigravity-ide","antigravity-cli"}){
+            var file=Path.Combine(profile,".gemini",dir,"conversation_summaries.db");
+            ReadPairs(file,"SELECT conversation_id,title FROM conversation_summaries WHERE length(title)>0",
+                put);
+        }
+    }
+
+    // Older desktop sessions can finish without sending the newly installed Stop hook.
+    // Narrow the history query to recent user threads so it uses the thread_id index.
+    internal List<(string Key,long Seconds)> CodexCompletions(long since,long until){
+        List<(string,long)> result=[];
+        List<string> ids=[];
+        try{
+            ReadPairs(Path.Combine(codex,"state_5.sqlite"),
+                $"SELECT id,updated_at FROM threads WHERE archived=0 AND thread_source='user' AND originator='Codex Desktop' AND updated_at>={since}",
+                (id,_)=>{if(Guid.TryParseExact(id,"D",out var guid))ids.Add($"'{guid:D}'");});
+            if(ids.Count==0)return result;
+            ReadPairs(Path.Combine(codex,"thread_history_1.sqlite"),
+                $"SELECT thread_id,max(completed_at) FROM thread_turns WHERE thread_id IN ({string.Join(",",ids)}) "+
+                $"AND status='completed' AND completed_at BETWEEN {since} AND {until} GROUP BY thread_id",
+                (id,stamp)=>{
+                    if(long.TryParse(stamp,out long seconds) && seconds>=since && seconds<=until)
+                        result.Add((Key("codex",id),seconds));
+                });
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException){}
+        return result;
+    }
+
+    // Windows includes SQLite. Open client databases read-only and never query messages.
+    static void ReadPairs(string path,string query,Action<string,string> put){
+        if(!File.Exists(path))return;
         nint db=0,stmt=0;
         try{
             if(sqlite3_open_v2(path,out db,1,0)!=0 || sqlite3_prepare_v2(db,query,-1,out stmt,0)!=0)return;

@@ -111,11 +111,11 @@ seq=new Feed(single);
 Check(seq.Add(client,"done","card",now) && seq.Items.Single().Popup,"first completion alerts");
 seq.Items[0].Conversation="原任务";
 seq.MarkAllRead();
-Check(seq.Add(client,"done","card",now.AddHours(1)) && seq.Items.Count==1 && !seq.Items[0].Unread &&
-    !seq.Items[0].Popup && seq.Items[0].DisplayName=="原任务","completion updates one card silently, retains read state");
+Check(seq.Add(client,"done","card",now.AddHours(1)) && seq.Items.Count==1 && seq.Items[0].Unread &&
+    !seq.Items[0].Popup && seq.Items[0].DisplayName=="原任务","completion updates one card silently and marks it unread");
 Check(!File.ReadAllText(Path.Combine(single,"history.json")).Contains("原任务"),"resolved title not copied to history");
 seq=new Feed(single);
-Check(seq.Add(client,"done","card",now.AddHours(2)) && !seq.Items.Single().Popup && !seq.Items.Single().Unread,"restart does not re-alert");
+Check(seq.Add(client,"done","card",now.AddHours(2)) && !seq.Items.Single().Popup && seq.Items.Single().Unread,"restart does not re-alert");
 Check(!seq.Add(client,"permission","card",now.AddMinutes(2)) && seq.Items.Single().Kind=="done","ignore stale events");
 Check(seq.Add(client,"permission","card",now.AddHours(3)) && seq.Items.Single().Popup && seq.Items.Single().Unread,"fresh permission still alerts");
 Check(seq.Add(client,"done","card",now.AddHours(4)) && seq.Items.Single().Priority==0 && !seq.Items.Single().Popup,"completion resolves permission in place");
@@ -140,4 +140,33 @@ Check(names[cc]=="桌面任务" && names[xx]==names[cc],"desktop and CLI titles 
 File.AppendAllText(idx,"{\"id\":\"q\",\"thread_name\":\"改名\\n测试\"}\n");
 Check(titles.Lookup([q])[q]=="改名 测试","rename refresh and control normalization");
 Check(Alerts.Parse("codex","""{"session_id":"q","hook_event_name":"Stop"}""")?.Key==q.Item2,"hook and title lookup keys agree");
+var ag=("antigravity",ConversationTitles.Key("antigravity","ag"));
+var mixed=await Task.Run(()=>{
+    for(int i=0;i<200;i++){
+        var result=titles.Lookup([q,qq,cc,ag]);
+        if(result[q]!="改名 测试" || result[cc]!="桌面任务" || result.ContainsKey(ag))return false;
+    }
+    return true;
+});
+Check(mixed,"200 background refreshes with three sources, partial index and missing database");
+var recoveredPath=Path.Combine(root,"recovered");
+var recovered=new Feed(recoveredPath);
+long stamp0=new DateTimeOffset(now).ToUnixTimeSeconds();
+recovered.RecoverCodex([(q.Item2,stamp0)]);
+Check(recovered.Items.Single().Unread && recovered.Items[0].Popup,"missing Stop recovered");
+recovered.MarkAllRead();
+recovered.RecoverCodex([(q.Item2,stamp0)]);
+Check(!recovered.Items.Single().Unread,"polling same completion does not mark read card unread");
+recovered.RecoverCodex([(q.Item2,stamp0+20)]);
+Check(recovered.Items.Single().Unread && !recovered.Items[0].Popup,"next completion updates in place");
+recovered.MarkAllRead();
+recovered.ClearRead();
+recovered=new Feed(recoveredPath);
+recovered.RecoverCodex([(q.Item2,stamp0+20)]);
+Check(recovered.Items.Count==0,"cleared recovery stays cleared across restart");
+recovered.Add(client,"done",q.Item2,now.AddSeconds(50));
+recovered.MarkAllRead();
+recovered.RecoverCodex([(q.Item2,stamp0+50)]);
+Check(!recovered.Items.Single().Unread,"hook and local metadata do not double count");
+Check(recovered.Items[0].DisplayName=="暂未获取对话名" && !recovered.Items[0].DisplayName.Contains('#'),"never present folder or identifier as title");
 Console.WriteLine("All notification tests passed");

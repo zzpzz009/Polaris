@@ -10,8 +10,8 @@ internal sealed record Note(Client Client,string Kind,string Key,DateTime Time)
     internal string Project { get; set; }="";
     internal string Conversation="";
     internal bool Popup=true;
-    internal string DisplayName=>Conversation!=""?Conversation:
-        Key==""?Client.Name:(Project==""?"未命名对话":Project)+" #"+Key[..Math.Min(6,Key.Length)];
+    internal string DisplayName=>Conversation!=""?Conversation:Key==""?Client.Name:"暂未获取对话名";
+    internal string Detail=>Conversation!="" || Key==""?Project:(Project+" #"+Key[..Math.Min(6,Key.Length)]).Trim();
     internal int Priority=>Kind switch{
         "permission" or "input"=>2,"error" or "attention"=>1,_=>0};
     internal string Title=>Kind switch{
@@ -58,10 +58,7 @@ internal sealed class Feed
             if(previous.Kind==note.Kind && (note.Time-previous.Time).TotalSeconds<4)return true;
             note.Conversation=previous.Conversation;
             if(note.Project=="")note.Project=previous.Project;
-            if(note.Kind=="done"){
-                note.Popup=false;
-                if(previous.Kind=="done")note.Unread=previous.Unread;
-            }
+            if(note.Kind=="done")note.Popup=false;
             Items.Remove(previous);
         }
         if(Items.Count==Limit){
@@ -107,6 +104,24 @@ internal sealed class Feed
     }
 
     static bool IsIO(Exception e)=>e is IOException or UnauthorizedAccessException;
+    void Remember(string id){
+        seen.Enqueue(id);
+        if(seen.Count>Limit*2)seen.Dequeue();
+        dirty=true;
+    }
+
+    internal void RecoverCodex(IEnumerable<(string Key,long Seconds)> turns){
+        if(!loaded)return;
+        foreach(var (key,seconds) in turns){
+            // A stable replay ID keeps cleared notifications cleared, including after a restart.
+            string id=Convert.ToHexString(SHA256.HashData(Utf8.GetBytes($"codex/done/{key}/{seconds}")),0,16);
+            if(seen.Contains(id))continue;
+            var note=new Note(Client.All[0],"done",key,DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime);
+            if(Accept(note,out _))Remember(id);
+        }
+        Save();
+    }
+
     static byte[] ReadBytes(string path,int limit){
         if(File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException();
         using var stream=File.OpenRead(path);
@@ -132,9 +147,7 @@ internal sealed class Feed
                     if(!seen.Contains(id)){
                         if(!Accept(note,out bool added))continue;
                         if(added)count++;
-                        seen.Enqueue(id);
-                        if(seen.Count>Limit*2)seen.Dequeue();
-                        dirty=true;
+                        Remember(id);
                     }
                     consumed.Add(file.FullName);
                 }catch(Exception e) when(IsIO(e) || e is FormatException or InvalidDataException or DecoderFallbackException){}

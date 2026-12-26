@@ -54,11 +54,24 @@ internal sealed partial class Shell
 
     readonly ConversationTitles titles=new();
     bool resolving;
-    long nextLookup;
+    long nextLookup,nextCodexCheck;
+    long codexSince=DateTimeOffset.UtcNow.AddMinutes(-15).ToUnixTimeSeconds();
     async void PollInbox(){
         if(resolving)return;
         var old=Feed.Items.ToHashSet(ReferenceEqualityComparer.Instance);
         Feed.Read();
+        if(!test && sources.GetValueOrDefault(Client.All[0])==State.Configured &&
+            Environment.TickCount64>=nextCodexCheck){
+            resolving=true;
+            try{
+                nextCodexCheck=Environment.TickCount64+3000;
+                long until=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-2;
+                var turns=await Task.Run(()=>titles.CodexCompletions(codexSince,until));
+                if(IsDisposed || Disposing)return;
+                Feed.RecoverCodex(turns);
+                if(Feed.Warning=="")codexSince=until-30;
+            }finally{resolving=false;}
+        }
         var added=Feed.Items.Where(n=>!old.Contains(n)).ToArray();
         if(balloonTarget is Note target)
             balloonTarget=Feed.Items.Find(n=>n.Client==target.Client && n.Key==target.Key);
@@ -153,14 +166,16 @@ internal sealed partial class Shell
             blank.Size=new Size(S(250),S(135));blank.Padding=new Padding(S(8));rows.Controls.Add(blank);
         }
         foreach(var note in visible){
-            string when=note.Time.ToString(note.Time.Date==DateTime.Today?"HH:mm":"MM/dd HH:mm");
+            string when=note.Time.ToString(note.Time.Date==DateTime.Today?"HH:mm:ss":"MM/dd HH:mm");
             Color source=note.Client.Color;
             Color tint=note.Client.Id switch{
                 "codex"=>Color.FromArgb(234,243,255),"claude"=>Color.FromArgb(255,241,230),
                 _=>Color.FromArgb(243,239,255)};
             var b=ActionButton("",note.Unread?tint:Color.White,Ink,()=>OpenNote(note),10);
             b.AccessibleName=$"{note.Client.Name} · {note.DisplayName} · {note.Title} · {when}";
-            b.Size=new Size(S(246),S(101));
+            const TextFormatFlags wrap=TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl;
+            int titleHeight=Math.Clamp(TextRenderer.MeasureText(note.DisplayName,b.Font,new Size(S(222),int.MaxValue),wrap).Height,S(22),S(82));
+            b.Size=new Size(S(246),S(61)+titleHeight);
             b.Margin=new Padding(S(2),0,S(2),S(7));
             b.Paint+=(_,e)=>{
                 var g=e.Graphics;
@@ -175,10 +190,11 @@ internal sealed partial class Shell
                 }
                 Line(note.Client.Name,note.Unread?25:12,7,111,source,Font);
                 Line(when,130,7,104,Muted,Font,true);
-                TextRenderer.DrawText(g,note.DisplayName,b.Font,new Rectangle(S(12),S(31),S(222),S(40)),Ink,
-                    TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.TextBoxControl);
-                Line(note.Title,12,74,103,note.Unread?accent:Muted,Font);
-                if(note.Conversation!="")Line(note.Project,116,74,118,Muted,Font,true);
+                TextRenderer.DrawText(g,note.DisplayName,b.Font,new Rectangle(S(12),S(31),S(222),titleHeight),Ink,
+                    wrap|TextFormatFlags.EndEllipsis);
+                int labelY=34+(int)Math.Round(titleHeight*96d/DeviceDpi);
+                Line(note.Title,12,labelY,93,note.Unread?accent:Muted,Font);
+                Line(note.Detail,105,labelY,129,Muted,Font,true);
             };
             tips.SetToolTip(b,b.AccessibleName+"\n"+(note.Project==""?"":note.Project+" · ")+"点击切换到该客户端");
             rows.Controls.Add(b);
