@@ -37,6 +37,31 @@ internal sealed partial class Shell
         close.CloseButton=true;
     }
 
+    void ArrangeTabs(FluentButton brand,int width){
+        const int drag=36,step=161;
+        int right=width-3*CaptionWidth-12;
+        int bell=right-207-drag>=tabs.Count*step+132?132:68;
+        Place(notifications,right-bell,7,bell,38);
+        bool compact=right-bell-207-drag<tabs.Count*135;
+        Place(brand,8,4,compact?119:177,44);
+        if(tabs.Count==0)return;
+        int x=S(compact?142:207),space=notifications.Left-x-S(drag);
+        // Keep equal tab widths when possible. In narrow windows distribute the
+        // spare room evenly after reserving the measured name of each client.
+        int[]? names=null;
+        int padding=0;
+        if(space<S(step)*tabs.Count){
+            using var g=nav.CreateGraphics();
+            names=Client.All.Select(a=>TextRenderer.MeasureText(g,a.Name,ClientFont,Size.Empty,TextFormatFlags.NoPadding).Width).ToArray();
+            padding=(space-names.Sum())/tabs.Count;
+        }
+        for(int i=0;i<Client.All.Length;i++){
+            int advance=names==null?S(step):names[i]+padding;
+            tabs[Client.All[i]].SetBounds(x,S(6),advance-S(4),S(40));
+            x+=advance;
+        }
+    }
+
     void ArrangeCaption(){
         int right=ClientSize.Width;
         void PlaceRight(FluentButton b,int index)=>b.SetBounds(right-S(index*CaptionWidth),0,

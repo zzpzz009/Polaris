@@ -16,17 +16,18 @@ string Emit(string line,int t=0,string? name=null){
 }
 var state=Path.Combine(root,"history.json");
 var feed=new Feed(root);
-var client=Client.All[0];
+var client=Client.All.First();
+var other=Client.All.Skip(1).FirstOrDefault()??client;
 Check(feed.Read()==0 && Directory.GetFiles(root).Length==0,"empty read does not write");
-Emit("codex|input|a",1);
-Emit("codex|input|a",3);
-Emit("codex|permission|b|"+B64("开发 测试"),4);
-Emit("claude|input|a",5);
-Emit("codex|done|a",6);
-Emit("antigravity|attention|",7);
-Emit("codex|permission|a",8);
+Emit($"{client.Id}|input|a",1);
+Emit($"{client.Id}|input|a",3);
+Emit($"{client.Id}|permission|b|"+B64("开发 测试"),4);
+Emit($"{other.Id}|input|"+(other==client?"other":"a"),5);
+Emit($"{client.Id}|done|a",6);
+Emit($"{client.Id}|attention|",7);
+Emit($"{client.Id}|permission|a",8);
 Check(feed.Read()==6 && feed.Items.Count==4 && feed.Items[0].Time>feed.Items[^1].Time,"two formats, one card per client/session, timestamp order");
-Check(feed.Items.Count(x=>x.Key=="a")==2 && feed.Items[0].Kind=="permission" && feed.Items.Single(x=>x.Key=="b").Project=="开发 测试","same key in another client stays separate");
+Check(feed.Items.Count(x=>x.Key=="a")==(other==client?1:2) && feed.Items[0].Kind=="permission" && feed.Items.Single(x=>x.Key=="b").Project=="开发 测试","same key in another client stays separate");
 Check(feed.Items.Select(x=>x.Priority).SequenceEqual(new[]{2,1,2,2}),"priorities");
 Check(Directory.GetFiles(root,"*.evt").Length==0 && feed.Read()==0 && File.Exists(state),"consumption");
 Check(feed.Add(client,"error","a",now.AddSeconds(10)) && feed.Items[0].Priority==1 && feed.Items.Count==4,"error replaces prior permission");
@@ -43,22 +44,22 @@ feed.MarkAllRead();
 Check(new Feed(root).Items.All(n=>!n.Unread),"mark all durable");
 feed.ClearRead();
 Check(new Feed(root).Items.Count==0,"cleared state durable");
-Emit("codex|input|replay",1,"abc");
+Emit($"{client.Id}|input|replay",1,"abc");
 Check(feed.Read()==1,"replay first");
 feed.MarkAllRead();
 feed.ClearRead();
-Emit("codex|input|replay",15,"abc");
+Emit($"{client.Id}|input|replay",15,"abc");
 feed=new Feed(root);
 Check(feed.Read()==0 && feed.Items.Count==0,"replay after clearing and restart");
-var invalid=new[]{"fake|input|a","codex|unknown|a","codex|done|","claude|permission|a b","codex|input|é","codex|error|"+new string('a',65),"codex|error|a|!?","codex|error|a|/w==","codex|input|a|"+B64("../x"),"codex|input|a|"+B64(@"C:\root"),"codex|input|a|"+B64("a\tb"),"codex|input|a|"+B64(new string('x',81)),"codex|done|a|"+new string(' ',1024)};
+var invalid=new[]{"fake|input|a",$"{client.Id}|unknown|a",$"{client.Id}|done|",$"{other.Id}|permission|a b",$"{client.Id}|input|é",$"{client.Id}|error|"+new string('a',65),$"{client.Id}|error|a|!?",$"{client.Id}|error|a|/w==",$"{client.Id}|input|a|"+B64("../x"),$"{client.Id}|input|a|"+B64(@"C:\root"),$"{client.Id}|input|a|"+B64("a\tb"),$"{client.Id}|input|a|"+B64(new string('x',81)),$"{client.Id}|done|a|"+new string(' ',1024)};
 foreach(var line in invalid)Emit(line);
-string locked=Emit("claude|input|locked");
+string locked=Emit($"{other.Id}|input|locked");
 using(var hold=File.Open(locked,FileMode.Open,FileAccess.Read,FileShare.None)){
-    Emit("codex|error|a-b_c012");
+    Emit($"{client.Id}|error|a-b_c012");
     Check(feed.Read()==1 && feed.Items.Single().Key=="a-b_c012","invalid/oversize/locked files do not block valid event");
 }
 Check(feed.Read()==1 && feed.Items[0].Key=="locked","unlock and retry");
-var retry=Emit("codex|input|pending");
+var retry=Emit($"{client.Id}|input|pending");
 using(var hold=File.Open(state,FileMode.Open,FileAccess.Read,FileShare.None)){
     Check(feed.Read()==1 && File.Exists(retry) && feed.Warning!="" && feed.Read()==0 && File.Exists(retry),"lock history, retry, keep file on failed atomics");
 }
@@ -71,7 +72,7 @@ for(int i=0;i<30;i++)feed.Read();
 Check(File.GetLastWriteTimeUtc(state)==stamp,"idle polling does not write");
 root=Directory.CreateDirectory(Path.Combine(root,"capacity")).FullName;
 feed=new Feed(root);
-for(int i=0;i<201;i++)Emit("codex|permission|K"+i,i);
+for(int i=0;i<201;i++)Emit($"{client.Id}|permission|K"+i,i);
 Check(feed.Read()==200 && feed.Items.Count==200 && Directory.GetFiles(root,"*.evt").Length==1 && feed.Warning!="","unread overflow deferred on disk");
 Check(feed.Read()==0 && new Feed(root).Items.Count==200,"stable overflow");
 feed.MarkRead(feed.Items[100]);
@@ -83,14 +84,14 @@ root=Directory.CreateDirectory(Path.Combine(root,"partial")).FullName;
 state=Path.Combine(root,"history.json");
 feed=new Feed(root);
 feed.Add(client,"input","one",now);
-var partial=Emit("claude|done|two",1);
+var partial=Emit($"{other.Id}|done|two",1);
 using(var lockedBackup=File.Open(state+".bak",FileMode.Open,FileAccess.Read,FileShare.None)){
     Check(feed.Read()==1 && File.Exists(partial) && feed.Warning!="","backup failure retains event");
 }
 feed=new Feed(root);
 Check(feed.Read()==0 && feed.Items.Count==2 && !File.Exists(partial),"restart after partial commit without replay");
 Check(File.ReadAllBytes(state).SequenceEqual(File.ReadAllBytes(state+".bak")),"repair stale mirror after restart");
-var after=Emit("claude|input|later",2);
+var after=Emit($"{other.Id}|input|later",2);
 using(var hold=File.Open(state,FileMode.Open,FileAccess.Read,FileShare.None)){
     feed=new Feed(root);
     Check(feed.Warning!="" && feed.Read()==0 && File.Exists(after),"locked history on startup does not overwrite previous state");
@@ -98,7 +99,7 @@ using(var hold=File.Open(state,FileMode.Open,FileAccess.Read,FileShare.None)){
 Check(feed.Read()==1 && feed.Items.Count==3 && !File.Exists(after),"reload history and new event after unlock");
 File.WriteAllText(state,"{broken");
 File.WriteAllText(state+".bak","{broken");
-Emit("codex|input|after-corruption");
+Emit($"{client.Id}|input|after-corruption");
 feed=new Feed(root);
 Check(feed.Read()==1 && feed.Warning!="" && Directory.GetFiles(root,"*.broken").Length==2,"corrupted pair preserved and surfaced, new data still processed");
 
@@ -120,7 +121,7 @@ Check(!seq.Add(client,"permission","card",now.AddMinutes(2)) && seq.Items.Single
 Check(seq.Add(client,"permission","card",now.AddHours(3)) && seq.Items.Single().Popup && seq.Items.Single().Unread,"fresh permission still alerts");
 Check(seq.Add(client,"done","card",now.AddHours(4)) && seq.Items.Single().Priority==0 && !seq.Items.Single().Popup,"completion resolves permission in place");
 var legacy=Directory.CreateDirectory(Path.Combine(root,"legacy")).FullName;
-var oldRows=new[]{new{Event="codex|done|xx",Time=now,Unread=true},new{Event="codex|done|xx",Time=now.AddDays(1),Unread=false}};
+var oldRows=new[]{new{Event=$"{client.Id}|done|xx",Time=now,Unread=true},new{Event=$"{client.Id}|done|xx",Time=now.AddDays(1),Unread=false}};
 File.WriteAllText(Path.Combine(legacy,"history.json"),System.Text.Json.JsonSerializer.Serialize(new{Items=oldRows,Seen=Array.Empty<string>()}));
 var migrated=new Feed(legacy);
 Check(migrated.Read()==0 && !migrated.Items.Single().Unread && new Feed(legacy).Items.Single().Time==now.AddDays(1),"merge previous history on startup");
@@ -135,16 +136,18 @@ var qq=("codex",ConversationTitles.Key("codex","qq"));
 var cc=("claude",ConversationTitles.Key("claude","cc"));
 var xx=("claude",ConversationTitles.Key("claude","local_x"));
 var names=titles.Lookup([q,qq,cc,xx]);
-Check(names[q]=="同名" && names[qq]=="同名" && names.Count==4,"latest index, identical titles remain distinct");
-Check(names[cc]=="桌面任务" && names[xx]==names[cc],"desktop and CLI titles match");
+bool hasCodex=Client.All.Any(c=>c.Id=="codex"),hasClaude=Client.All.Any(c=>c.Id=="claude");
+Check(names.Count==(hasCodex?2:0)+(hasClaude?2:0),"title sources follow installed adapters");
+if(hasCodex)Check(names[q]=="同名" && names[qq]=="同名","latest index, identical titles remain distinct");
+if(hasClaude)Check(names[cc]=="桌面任务" && names[xx]==names[cc],"desktop and CLI titles match");
 File.AppendAllText(idx,"{\"id\":\"q\",\"thread_name\":\"改名\\n测试\"}\n");
-Check(titles.Lookup([q])[q]=="改名 测试","rename refresh and control normalization");
-Check(Alerts.Parse("codex","""{"session_id":"q","hook_event_name":"Stop"}""")?.Key==q.Item2,"hook and title lookup keys agree");
+if(hasCodex)Check(titles.Lookup([q])[q]=="改名 测试","rename refresh and control normalization");
+if(hasCodex)Check(Alerts.Parse("codex","""{"session_id":"q","hook_event_name":"Stop"}""")?.Key==q.Item2,"hook and title lookup keys agree");
 var ag=("antigravity",ConversationTitles.Key("antigravity","ag"));
 var mixed=await Task.Run(()=>{
     for(int i=0;i<200;i++){
         var result=titles.Lookup([q,qq,cc,ag]);
-        if(result[q]!="改名 测试" || result[cc]!="桌面任务" || result.ContainsKey(ag))return false;
+        if((hasCodex && result[q]!="改名 测试") || (hasClaude && result[cc]!="桌面任务") || result.ContainsKey(ag))return false;
     }
     return true;
 });
@@ -152,21 +155,38 @@ Check(mixed,"200 background refreshes with three sources, partial index and miss
 var recoveredPath=Path.Combine(root,"recovered");
 var recovered=new Feed(recoveredPath);
 long stamp0=new DateTimeOffset(now).ToUnixTimeSeconds();
-recovered.RecoverCodex([(q.Item2,stamp0)]);
+recovered.Recover(client,[(q.Item2,stamp0)]);
 Check(recovered.Items.Single().Unread && recovered.Items[0].Popup,"missing Stop recovered");
 recovered.MarkAllRead();
-recovered.RecoverCodex([(q.Item2,stamp0)]);
+recovered.Recover(client,[(q.Item2,stamp0)]);
 Check(!recovered.Items.Single().Unread,"polling same completion does not mark read card unread");
-recovered.RecoverCodex([(q.Item2,stamp0+20)]);
+recovered.Recover(client,[(q.Item2,stamp0+20)]);
 Check(recovered.Items.Single().Unread && !recovered.Items[0].Popup,"next completion updates in place");
 recovered.MarkAllRead();
 recovered.ClearRead();
 recovered=new Feed(recoveredPath);
-recovered.RecoverCodex([(q.Item2,stamp0+20)]);
+recovered.Recover(client,[(q.Item2,stamp0+20)]);
 Check(recovered.Items.Count==0,"cleared recovery stays cleared across restart");
 recovered.Add(client,"done",q.Item2,now.AddSeconds(50));
 recovered.MarkAllRead();
-recovered.RecoverCodex([(q.Item2,stamp0+50)]);
+recovered.Recover(client,[(q.Item2,stamp0+50)]);
 Check(!recovered.Items.Single().Unread,"hook and local metadata do not double count");
 Check(recovered.Items[0].DisplayName=="暂未获取对话名" && !recovered.Items[0].DisplayName.Contains('#'),"never present folder or identifier as title");
+var reduced=Directory.CreateDirectory(Path.Combine(root,"reduced")).FullName;
+var history=Path.Combine(reduced,"history.json");
+var rows=new[]{new{Event="removed|attention|",Time=now,Unread=true},
+    new{Event=client.Id+"|done|xx",Time=now,Unread=true}};
+File.WriteAllText(history,System.Text.Json.JsonSerializer.Serialize(new{Items=rows,Seen=Array.Empty<string>()}));
+var subset=new Feed(reduced);
+Check(subset.Warning=="" && subset.Items.Single().Client==client,"missing adapter does not break other history");
+subset.MarkAllRead();
+Check(File.ReadAllText(history).Contains("removed|attention|") && !new Feed(reduced).Items.Single().Unread,
+    "retain inactive adapter rows after saving active history");
+Check(Client.All.Select(c=>c.Id).Distinct().Count()==Client.All.Length,"unique adapter identifiers");
+foreach(var app in Client.All.Where(c=>!c.HasHooks)){
+    Check(Alerts.Parse(app.Id,"""{"session_id":"x","hook_event_name":"Stop"}""")==null,
+        app.Name+" cannot inherit a different adapter's hook");
+    try{Integration.Target(app);throw new Exception("unexpected hook path");}
+    catch(ArgumentException){Check(true,app.Name+" has no writable hook target");}
+}
 Console.WriteLine("All notification tests passed");

@@ -2,6 +2,12 @@ using System.Drawing.Drawing2D;
 
 namespace Workspace;
 
+internal abstract partial class Client
+{
+    // Each adapter draws in a shared 32 × 32 coordinate space.
+    internal abstract void DrawIcon(Graphics g);
+}
+
 internal sealed partial class Shell
 {
     static readonly Color Ink=Color.FromArgb(25,36,55), Muted=Color.FromArgb(86,101,123),
@@ -16,7 +22,7 @@ internal sealed partial class Shell
     const TextFormatFlags Wrap=TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl;
     static Color Mix(Color a,Color b,int percent)=>Color.FromArgb(
         a.R+(b.R-a.R)*percent/100,a.G+(b.G-a.G)*percent/100,a.B+(b.B-a.B)*percent/100);
-    static GraphicsPath Rounded(RectangleF r,float radius){
+    internal static GraphicsPath Rounded(RectangleF r,float radius){
         var path=new GraphicsPath();
         float d=Math.Min(radius*2,Math.Min(r.Width,r.Height));
         path.AddArc(r.Left,r.Top,d,d,180,90);
@@ -87,28 +93,7 @@ internal sealed partial class Shell
         var state=g.Save();
         g.TranslateTransform(x,y);
         g.ScaleTransform(size/32f,size/32f);
-        using var pen=new Pen(Color.White,2.4f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};
-        if(app.Id=="codex"){
-            using var path=Rounded(new RectangleF(0,0,32,32),9);
-            using var blue=new LinearGradientBrush(new Point(3,0),new Point(31,32),Color.FromArgb(51,156,250),Color.FromArgb(37,76,200));
-            g.FillPath(blue,path);
-            g.DrawLines(pen,new Point[]{new(8,10),new(14,16),new(8,22)});
-            g.DrawLine(pen,17,22,24,22);
-        }else if(app.Id=="claude"){
-            g.TranslateTransform(16,16);
-            using var ray=new SolidBrush(Color.FromArgb(215,99,54));
-            for(int i=0;i<13;i++){
-                g.FillPolygon(ray,new PointF[]{new(-1.5f,0),new(-2,-14-i%3),new(1.7f,-14-i%3),new(1.6f,0)});
-                g.RotateTransform(360f/13);
-            }
-        }else{
-            using var purple=new LinearGradientBrush(new Point(1,28),new Point(30,10),Color.FromArgb(30,161,240),Color.FromArgb(119,65,215));
-            using var arc=new Pen(purple,5.6f){StartCap=LineCap.Round,EndCap=LineCap.Round};
-            using var path=new GraphicsPath();
-            path.AddBezier(3,26,10,26,10,6,16,6);
-            path.AddBezier(16,6,22,6,22,26,29,26);
-            g.DrawPath(arc,path);
-        }
+        app.DrawIcon(g);
         g.Restore(state);
         if(connected){
             using var green=new SolidBrush(Color.FromArgb(17,145,98));
@@ -124,7 +109,7 @@ internal sealed partial class Shell
         var text=app?.Name??"通知中心";
         var font=app==null?Body:ClientFont;
         int extra=count==0?0:S(32);
-        int labelWidth=Math.Min(b.Width-S(42)-extra,TextRenderer.MeasureText(g,text,font,Size.Empty,TextFormatFlags.NoPadding).Width+S(2));
+        int labelWidth=Math.Min(b.Width-S(32)-extra,TextRenderer.MeasureText(g,text,font,Size.Empty,TextFormatFlags.NoPadding).Width+S(2));
         bool bellOnly=app==null && b.Width<S(100);
         if(bellOnly)labelWidth=0;
         int iconSpace=S(bellOnly?20:28);
@@ -154,11 +139,13 @@ internal sealed partial class Shell
             card.AccessibleName="打开 "+app.Name;
             card.Content=(g,b)=>{
                 bool ready=Docks.ContainsKey(app);
-                int pad=S(18);
+                bool narrow=b.Width<S(150);
+                int pad=S(narrow?10:18);
                 Mark(g,app,pad,pad,S(34),ready);
                 Write(g,"\uE72A",Symbols,Muted,new Rectangle(b.Width-pad-S(18),pad,S(20),S(20)));
-                Write(g,app.Name,CardFont,Ink,new Rectangle(pad,S(62),b.Width-pad*2,S(26)));
-                Write(g,ready?"已接入 · 切换窗口":"打开客户端",Body,ready?Color.FromArgb(13,114,84):Muted,
+                Write(g,app.Name,narrow?ClientFont:CardFont,Ink,new Rectangle(pad,S(62),b.Width-pad*2,S(26)));
+                string hint=ready?(narrow?"已接入 · 切换":"已接入 · 切换窗口"):"打开客户端";
+                Write(g,hint,Body,ready?Color.FromArgb(13,114,84):Muted,
                     new Rectangle(pad,S(91),b.Width-pad*2,S(22)));
             };
             launchers.Add(card);
@@ -171,8 +158,9 @@ internal sealed partial class Shell
             int x=(home.Width-w)/2,y=Math.Max(S(10),(home.Height-S(414))/2);
             banner=new Rectangle(x,y,w,S(208));
             all.SetBounds(x+S(30),y+S(134),S(178),S(39));
-            int step=(w+S(14))/3;
-            for(int i=0;i<3;i++)launchers[i].SetBounds(x+i*step,y+S(226),i==2?w-2*step:step-S(14),S(133));
+            int gap=S(14),step=(w+gap)/Math.Max(1,launchers.Count);
+            for(int i=0;i<launchers.Count;i++)
+                launchers[i].SetBounds(x+i*step,y+S(226),i==launchers.Count-1?w-i*step:step-gap,S(133));
             home.Invalidate();
         }
         home.Resize+=(_,_)=>LayoutHome();

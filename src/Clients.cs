@@ -1,33 +1,56 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
 namespace Workspace;
 
-internal record Client(string Id,string Name,string Letter,Color Color,string? Package,string? AppId)
+internal abstract partial class Client(int order,string id,string name,Color color)
 {
-    internal static readonly Client[] All = [
-        new("codex","Codex","C",Color.FromArgb(43,108,214),"OpenAI.Codex","OpenAI.Codex_2p2nqsd0c76g0!App"),
-        new("claude","Claude","✳",Color.FromArgb(192,91,55),"Claude","Claude_pzs8sxrjxfjjc!Claude"),
-        new("antigravity","Antigravity","A",Color.FromArgb(101,79,192),null,null)];
-    static string Local(string part)=> Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),part);
-    static string Antigravity=>Local(@"Programs\antigravity\Antigravity.exe");
-    public bool Matches(string path)
-    {
-        string file=Path.GetFileName(path).ToLowerInvariant();
-        if(Package==null)return path.Equals(Antigravity,StringComparison.OrdinalIgnoreCase);
+    // Discover only adapters compiled into this assembly. No external DLLs.
+    internal static readonly Client[] All=typeof(Client).Assembly.GetTypes()
+        .Where(t=>!t.IsAbstract && t.IsSubclassOf(typeof(Client)))
+        .Select(t=>(Client)Activator.CreateInstance(t,nonPublic:true)!)
+        .OrderBy(c=>c.Order).ToArray();
+    int Order=>order;
+    internal string Id=>id;
+    internal string Name=>name;
+    internal Color Color=>color;
+    internal virtual bool NativeSurface=>false;
+    internal virtual bool AlignContent=>false;
+    internal abstract bool Matches(string path);
+    internal abstract void Launch();
+
+    protected static bool InPackage(string path,string appId){
         var dir=Path.GetDirectoryName(path);
-        if(dir==null)return false;
-        var pkg=Directory.GetParent(dir);
-        return pkg!=null && pkg.Name.StartsWith(Package+"_",StringComparison.OrdinalIgnoreCase)
-            && pkg.Name.EndsWith(AppId!.Split('!')[0].Substring(Package.Length),StringComparison.OrdinalIgnoreCase)
-            && Path.GetFileName(dir).Equals("app",StringComparison.OrdinalIgnoreCase)
-            && (Id=="codex"? file is "chatgpt.exe" or "codex.exe":file=="claude.exe");
+        if(dir==null || !Path.GetFileName(dir).Equals("app",StringComparison.OrdinalIgnoreCase))return false;
+        string? pkg=Directory.GetParent(dir)?.Name;
+        var family=appId.Split('!')[0];
+        int split=family.LastIndexOf('_');
+        return pkg!=null && pkg.StartsWith(family[..(split+1)],StringComparison.OrdinalIgnoreCase)
+            && pkg.EndsWith(family[split..],StringComparison.OrdinalIgnoreCase);
     }
-    public void Launch(){
-        if(AppId!=null)Process.Start(new ProcessStartInfo("explorer.exe",@"shell:AppsFolder\"+AppId){UseShellExecute=true});
-        else Process.Start(new ProcessStartInfo(Antigravity){UseShellExecute=true});
-    }
+    protected static void LaunchPackage(string appId)=>
+        Process.Start(new ProcessStartInfo("explorer.exe",@"shell:AppsFolder\"+appId){UseShellExecute=true});
+
+    internal virtual string? HookPath=>null;
+    internal bool HasHooks=>HookPath!=null;
+    internal virtual string HookHelp=>"";
+    internal virtual string ReviewHint=>"";
+    internal virtual JsonObject HookTemplate(string exe)=>throw new ArgumentException("此客户端没有会话钩子");
+    internal virtual (string Id,string Kind,string? Cwd)? ParseHook(JsonElement root)=>null;
+    protected static string ConfigDir(string variable,string dir)=>
+        Environment.GetEnvironmentVariable(variable) is string s && Path.IsPathFullyQualified(s)
+        ?s:Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),dir);
+    protected static string? Field(JsonElement obj,string key)=>
+        obj.ValueKind==JsonValueKind.Object && obj.TryGetProperty(key,out var v) && v.ValueKind==JsonValueKind.String
+            ?v.GetString():null;
+
+    internal virtual void ReadTitles(ConversationTitles paths,Action<string,string,bool> put){}
+    internal virtual Func<long,long,List<(string Key,long Seconds)>>? CompletionReader=>null;
 }
+
 internal static class Windows
 {
     internal delegate bool EnumProc(nint hwnd,nint arg);

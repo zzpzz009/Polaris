@@ -58,22 +58,24 @@ internal sealed partial class Shell
 
     readonly ConversationTitles titles=new();
     bool resolving;
-    long nextLookup,nextCodexCheck;
-    long codexSince=DateTimeOffset.UtcNow.AddMinutes(-15).ToUnixTimeSeconds();
+    long nextLookup,nextCompletionCheck;
+    long completionSince=DateTimeOffset.UtcNow.AddMinutes(-15).ToUnixTimeSeconds();
     async void PollInbox(){
         if(resolving)return;
         var old=Feed.Items.ToHashSet(ReferenceEqualityComparer.Instance);
         Feed.Read();
-        if(!test && sources.GetValueOrDefault(Client.All[0])==State.Configured &&
-            Environment.TickCount64>=nextCodexCheck){
+        if(!test && Environment.TickCount64>=nextCompletionCheck){
             resolving=true;
             try{
-                nextCodexCheck=Environment.TickCount64+3000;
+                nextCompletionCheck=Environment.TickCount64+3000;
                 long until=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-2;
-                var turns=await Task.Run(()=>titles.CodexCompletions(codexSince,until));
-                if(IsDisposed || Disposing)return;
-                Feed.RecoverCodex(turns);
-                if(Feed.Warning=="")codexSince=until-30;
+                foreach(var (app,state) in sources.ToArray()){
+                    if(state!=State.Configured || app.CompletionReader is not {} read)continue;
+                    var turns=await Task.Run(()=>read(completionSince,until));
+                    if(IsDisposed || Disposing)return;
+                    Feed.Recover(app,turns);
+                }
+                if(Feed.Warning=="")completionSince=until-30;
             }finally{resolving=false;}
         }
         var added=Feed.Items.Where(n=>!old.Contains(n)).ToArray();
@@ -221,24 +223,29 @@ internal sealed partial class Shell
 
     void RefreshSources(){
         foreach(var app in Client.All){
+            if(!app.HasHooks)continue;
             if(test){sources[app]=State.NotConfigured;continue;}
             try{sources[app]=Integration.Inspect(Integration.Target(app),Alerts.Template(app,Application.ExecutablePath));}
             catch(ArgumentException){sources[app]=State.Unavailable;}
         }
-        settings.Text=$"通知设置   {sources.Values.Count(v=>v==State.Configured)}/{Client.All.Length}";
-        tips.SetToolTip(settings,"数字表示配置匹配的客户端数量。点击查看各来源最后收到的事件。");
+        settings.Text=sources.Count==0?"通知设置":$"通知设置   {sources.Values.Count(v=>v==State.Configured)}/{sources.Count}";
+        tips.SetToolTip(settings,"数字仅统计支持会话钩子的客户端。点击查看各来源最后收到的事件。");
     }
 
     void Configure(){
         RefreshSources();
         var menu=new ContextMenuStrip();
-        var available=Client.All.Where(app=>sources[app]==State.NotConfigured &&
+        var available=sources.Keys.Where(app=>sources[app]==State.NotConfigured &&
             !File.Exists(Integration.Backup(Integration.Target(app)))).ToArray();
         if(available.Length>1){
             menu.Items.Add($"启用全部可用来源（{available.Length}）",null,(_,_)=>ChangeSources(available,false));
             menu.Items.Add(new ToolStripSeparator());
         }
         foreach(var app in Client.All){
+            if(!app.HasHooks){
+                menu.Items.Add(app.Name+"    仅窗口请求关注").Enabled=false;
+                continue;
+            }
             string path=Integration.Target(app);
             var state=sources[app];
             string label=state switch{
@@ -250,8 +257,8 @@ internal sealed partial class Shell
             bool backup=File.Exists(Integration.Backup(path));
             if(backup || state==State.NotConfigured)
                 item.DropDownItems.Add(backup?"撤销本次接入":"启用提醒",null,(_,_)=>ChangeSources([app],backup));
-            if(state==State.Configured && app.Id=="codex")
-                item.DropDownItems.Add("如未收到，请在 /hooks 审阅命令").Enabled=false;
+            if(state==State.Configured && app.ReviewHint!="")
+                item.DropDownItems.Add(app.ReviewHint).Enabled=false;
             menu.Items.Add(item);
         }
         menu.Items.Add(new ToolStripSeparator());
@@ -282,7 +289,7 @@ internal sealed partial class Shell
             }catch(Exception e){results.Add(app.Name+" 未更改。"+e.Message);}
         }
         RefreshSources();DrawFeed();
-        string tip=undo?"":"\n\n请在新会话核对提醒。Codex 可能需要在 /hooks 审阅新命令。";
+        string tip=undo?"":"\n\n请在新会话核对提醒。请在通知设置中查看客户端提示。";
         MessageBox.Show(this,string.Join("\n",results)+tip,"通知接入");
     }
 }

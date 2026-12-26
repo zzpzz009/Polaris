@@ -37,15 +37,18 @@ internal sealed class Feed
         Restore();
     }
 
-    static Note? Parse(string text,DateTime time){
+    static Note? Parse(string text,DateTime time)=>Parse(text,time,out _);
+    static Note? Parse(string text,DateTime time,out bool missingAdapter){
+        missingAdapter=false;
         var p=text.Split('|');
-        if(p.Length is not (3 or 4) || Client.All.FirstOrDefault(c=>c.Id==p[0]) is not Client app ||
+        if(p.Length is not (3 or 4) || p[0].Length is 0 or >64 || !p[0].All(char.IsAsciiLetterOrDigit) ||
             p[1] is not ("done" or "error" or "permission" or "input" or "attention") ||
             (p[1]!="attention" && p[2]=="") || p[2].Length>64 ||
             p[2].Any(c=>!char.IsAsciiLetterOrDigit(c) && c!='-' && c!='_'))return null;
         string project=p.Length==4 ? Utf8.GetString(Convert.FromBase64String(p[3])) : "";
         if(project.Length>80 || project is "." or ".." || project.Any(char.IsControl) ||
             project.IndexOfAny(Path.GetInvalidFileNameChars())>=0)return null;
+        if(Client.All.FirstOrDefault(c=>c.Id==p[0]) is not Client app){missingAdapter=true;return null;}
         return new(app,p[1],p[2],time){Project=project};
     }
 
@@ -110,13 +113,13 @@ internal sealed class Feed
         dirty=true;
     }
 
-    internal void RecoverCodex(IEnumerable<(string Key,long Seconds)> turns){
+    internal void Recover(Client client,IEnumerable<(string Key,long Seconds)> turns){
         if(!loaded)return;
         foreach(var (key,seconds) in turns){
             // A stable replay ID keeps cleared notifications cleared, including after a restart.
-            string id=Convert.ToHexString(SHA256.HashData(Utf8.GetBytes($"codex/done/{key}/{seconds}")),0,16);
+            string id=Convert.ToHexString(SHA256.HashData(Utf8.GetBytes($"{client.Id}/done/{key}/{seconds}")),0,16);
             if(seen.Contains(id))continue;
-            var note=new Note(Client.All[0],"done",key,DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime);
+            var note=new Note(client,"done",key,DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime);
             if(Accept(note,out _))Remember(id);
         }
         Save();
@@ -162,6 +165,7 @@ internal sealed class Feed
 
     // Persist only validated event fields and short replay IDs, never the client definition.
     sealed record Row(string Event,DateTime Time,bool Unread);
+    Row[] inactive=[];
     sealed record Snapshot(Row[] Items,string[] Seen);
     bool Restore(){
         warning="";
@@ -172,11 +176,18 @@ internal sealed class Feed
                 if(data?.Items is not {Length:<=Limit} || data.Seen is not {Length:<=Limit*2} ||
                     data.Seen.Any(id=>id is not {Length:32} || !id.All(char.IsAsciiHexDigit)))throw new InvalidDataException();
                 List<Note> notes=[];
+                List<Row> hidden=[];
                 foreach(var row in data.Items){
-                    if(row?.Event==null || Parse(row.Event,row.Time) is not Note n)throw new InvalidDataException();
+                    if(row?.Event==null)throw new InvalidDataException();
+                    // A reduced build must still load other clients and preserve withdrawn adapters' rows.
+                    if(Parse(row.Event,row.Time,out var missing) is not Note n){
+                        if(missing){hidden.Add(row);continue;}
+                        throw new InvalidDataException();
+                    }
                     n.Unread=row.Unread;
                     notes.Add(n);
                 }
+                inactive=hidden.ToArray();
                 // Older histories kept each event. Only the newest state belongs on the card.
                 Items.AddRange(notes.OrderByDescending(n=>n.Time).DistinctBy(n=>(n.Client.Id,n.Key)));
                 foreach(var id in data.Seen)seen.Enqueue(id);
@@ -204,7 +215,7 @@ internal sealed class Feed
         try{
             Directory.CreateDirectory(inbox);
             var rows=Items.Select(n=>new Row($"{n.Client.Id}|{n.Kind}|{n.Key}|{Convert.ToBase64String(Utf8.GetBytes(n.Project))}",n.Time,n.Unread));
-            var bytes=JsonSerializer.SerializeToUtf8Bytes(new Snapshot(rows.ToArray(),seen.ToArray()));
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(new Snapshot(rows.Concat(inactive).Take(Limit).ToArray(),seen.ToArray()));
             foreach(var path in new[]{state,state+".bak"}){
                 string temp=Path.Combine(inbox,Guid.NewGuid()+".tmp");
                 try{

@@ -12,6 +12,7 @@
     <Compile Include="Tests.cs" />
     <Compile Include="../src/Feed.cs" />
     <Compile Include="../src/Clients.cs" />
+    <Compile Include="../src/Adapters/**/*.cs" Exclude="../src/Adapters/**/Icon.cs" />
     <Compile Include="../src/ConversationTitles.cs" />
     <Compile Include="../src/Integration.cs" />
     <Compile Include="../src/Alerts.cs" />

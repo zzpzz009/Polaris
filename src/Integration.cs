@@ -6,15 +6,7 @@ namespace Workspace;
 
 internal static class Integration
 {
-    internal static string Target(Client app){
-        var user=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        string Base(string variable,string dir)=>Environment.GetEnvironmentVariable(variable) is string s && Path.IsPathFullyQualified(s)?s:Path.Combine(user,dir);
-        return app.Id switch{
-            "codex"=>Path.Combine(Base("CODEX_HOME",".codex"),"hooks.json"),
-            "claude"=>Path.Combine(Base("CLAUDE_CONFIG_DIR",".claude"),"settings.json"),
-            _=>Path.Combine(user,@".gemini\config\hooks.json")
-        };
-    }
+    internal static string Target(Client app)=>app.HookPath ?? throw new ArgumentException("此客户端没有任务通知配置。");
     internal static string Backup(string file)=>file+".AIWorkspace.bak";
     static JsonObject Object(byte[] bytes){
         using var doc=JsonDocument.Parse(bytes.AsMemory(bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble)?3:0));

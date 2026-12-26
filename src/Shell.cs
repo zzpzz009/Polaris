@@ -43,19 +43,21 @@ internal sealed partial class Shell:Form
         var brand=ActionButton("Polaris",Paper,Ink,()=>SelectTab(null));
         brand.Content=(g,b)=>{
             g.DrawIcon(Icon!,new Rectangle(S(8),S(7),S(30),S(30)));
-            Write(g,"Polaris",BrandFont,Ink,new Rectangle(S(46),0,S(72),b.Height));
-            Write(g,VersionLabel,Caption,Muted,new Rectangle(S(119),S(2),S(55),b.Height));
+            bool stacked=b.Width<S(150);
+            Write(g,"Polaris",BrandFont,Ink,new Rectangle(S(46),0,S(72),stacked?S(28):b.Height));
+            Write(g,VersionLabel,Caption,Muted,stacked?new Rectangle(S(47),S(25),S(70),S(17)):
+                new Rectangle(S(119),S(2),S(55),b.Height));
         };
         tips.SetToolTip(brand,"返回工作台 · "+VersionLabel);
         nav.Controls.Add(brand);
-        nav.Paint+=(_,e)=>e.Graphics.DrawLine(Pens.LightGray,S(192),S(12),S(192),S(40));
+        nav.Paint+=(_,e)=>e.Graphics.DrawLine(Pens.LightGray,brand.Right+S(7),S(12),brand.Right+S(7),S(40));
         foreach(var app in Client.All){
             var b=ActionButton(app.Name,Paper,Ink,()=>Open(app));
             nav.Controls.Add(b);
             tabs[app]=b;
             var panel=new Panel{Visible=false,BackColor=Color.White,Dock=DockStyle.Fill};
             panel.Resize+=(_,_)=>Fit(app);
-            if(app.Id=="codex")panel.VisibleChanged+=(_,_)=>Fit(app);
+            if(app.NativeSurface)panel.VisibleChanged+=(_,_)=>Fit(app);
             slots[app]=panel;
             stage.Controls.Add(panel);
         }
@@ -79,12 +81,7 @@ internal sealed partial class Shell:Form
             if(WindowState==FormWindowState.Minimized)return;
             int w=(int)(ClientSize.Width*96d/DeviceDpi);
             int h=(int)(ClientSize.Height*96d/DeviceDpi);
-            Place(brand,8,4,177,44);
-            bool compact=w<1024;
-            int step=compact?125:161;
-            for(int i=0;i<3;i++)Place(tabs[Client.All[i]],207+step*i,6,i==2?161:step-4,40);
-            int bell=compact?68:132;
-            Place(notifications,w-3*CaptionWidth-12-bell,7,bell,38);
+            ArrangeTabs(brand,w);
             ArrangeCaption();
             Place(status,33,0,w-190,38);
             Place(release,w-151,3,137,32);
@@ -92,8 +89,8 @@ internal sealed partial class Shell:Form
             Place(read,SideWidth-116,15,99,32);
             ArrangeInbox(h);
         }
-        LocationChanged+=(_,_)=>Fit(Client.All[0]);
-        Resize+=(_,_)=>{Arrange();LayoutContent();Fit(Client.All[0]);};
+        LocationChanged+=(_,_)=>FitSurfaces();
+        Resize+=(_,_)=>{Arrange();LayoutContent();FitSurfaces();};
         DpiChanged+=(_,_)=>BeginInvoke(()=>{Arrange();LayoutContent();DrawFeed();});
         home.Resize+=(_,_)=>LayoutContent();
         Shown+=(_,_)=>{
@@ -130,6 +127,9 @@ internal sealed partial class Shell:Form
     }
     internal nint Slot(Client app)=>slots[app].Handle;
     internal string StatusText=>status.Text;
+    void FitSurfaces(){
+        foreach(var app in Client.All)if(app.NativeSurface)Fit(app);
+    }
     void Fit(Client app){
         try{if(WindowState!=FormWindowState.Minimized&&Docks.TryGetValue(app,out var dock))dock.Fit();}
         catch(Exception ex){status.Text=ex.Message;}
@@ -153,7 +153,7 @@ internal sealed partial class Shell:Form
     internal bool Attach(Client app,nint win){
         if(Docks.ContainsKey(app))return false;
         try{
-            var dock=new Workspace.Dock(win,nativeSurface:app.Id=="codex",alignContent:app.Id=="antigravity");
+            var dock=new Workspace.Dock(win,nativeSurface:app.NativeSurface,alignContent:app.AlignContent);
             Docks.Add(app,dock);
             dock.Attach(slots[app].Handle);
             SelectTab(app);
@@ -213,7 +213,7 @@ internal sealed partial class Shell:Form
         }catch(Exception ex){status.Text="启动失败，请手动打开客户端。 "+ex.Message;}
     }
     void Poll(){
-        Fit(Client.All[0]);
+        FitSurfaces();
         foreach(var app in Docks.Keys.ToArray())if(!Docks[app].Alive)Release(app);
         if(waiting is Client w){
             if(DateTime.UtcNow>=deadline){waiting=null;pendingNote=null;status.Text="未找到主窗口，请先在桌面打开 "+w.Name+" 再点标签。";}
