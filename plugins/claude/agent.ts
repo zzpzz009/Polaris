@@ -33,10 +33,24 @@ const HOUR = 3_600_000;
  * `rate_limit_event` whose `rate_limit_info.resetsAt` is that moment in Unix seconds. Without one, an hour.
  */
 function limitedUntil(messages: any[], result: any) {
-  if (result.api_error !== "usage_limit_reached") return {};
+  if (result.api_error !== "usage_limit_reached") return relayLimit(result);
   const info = messages.findLast((message) => message?.type === "rate_limit_event")?.rate_limit_info;
   const resets = Number(info?.resetsAt) * 1000;
   return { limitedUntil: new Date(resets > 0 ? resets : Date.now() + HOUR).toISOString() };
+}
+
+/**
+ * Some compatible APIs report weekly or monthly quota resets in a text message:
+ * a 429 whose text gives the reset as "2030-01-02 03:04:05", in this machine's zone. A 429 naming no time is a brief rate
+ * limit, retried as before.
+ */
+function relayLimit(result: any) {
+  if (result.api_error_status !== 429) return {};
+  const at = /(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(result.result ?? ""));
+  if (!at) return {};
+  const [, y, mo, d, h, mi, sec] = at.map(Number);
+  const when = new Date(y, mo - 1, d, h, mi, sec || 0).getTime();
+  return Number.isNaN(when) ? {} : { limitedUntil: new Date(when).toISOString() };
 }
 
 export default {

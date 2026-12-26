@@ -206,6 +206,16 @@ test("Claude Code: at its usage limit it says when that resets", () => {
   assert.equal(other.limitedUntil, undefined, "any other error is retried as before");
 });
 
+test("Claude Code: a compatible API out of its quota says when that resets, in this machine's zone", () => {
+  // Synthetic response with a timestamp in local time.
+  const words = "API Error: Request rejected (429) · quota resets at 2030-01-02 03:04:05";
+  const refused = { ...said(words), is_error: true, api_error_status: 429, api_error_type: "rate_limit_error" };
+  const reading = claude.read(stream(init, refused), 1, "");
+  assert.deepEqual([reading.error, reading.limitedUntil], [words, new Date(2030, 0, 2, 3, 4, 5).toISOString()]);
+  const brief = { ...said("API Error: Request rejected (429) · rate limited"), is_error: true, api_error_status: 429 };
+  assert.equal(claude.read(stream(init, brief), 1, "").limitedUntil, undefined, "a 429 naming no time is retried as before");
+});
+
 test("Claude Code: the raw messages of a broken run aren't the reason it failed", () => {
   assert.equal(claude.read(stream(init, tool, toolResult), 1, "连接断了").error, "连接断了");
   assert.doesNotMatch(claude.read(stream(init, tool, toolResult), 1, "").error!, /机密|tool_result/);
