@@ -179,6 +179,7 @@ internal sealed partial class Shell
         string count=unread.Count>0?"  "+unread.Count:"";
         notifications.Text="通知中心"+count;
         notifications.BackColor=side.Visible?Tint:Paper;
+        notifications.ForeColor=side.Visible?Ink:Muted;
         int unreadCount=unread.Count;
         notifications.Content=(g,b)=>Tab(g,b,null,unreadCount);
         notifications.Invalidate();
@@ -194,7 +195,8 @@ internal sealed partial class Shell
             var total=unread.Count(n=>n.Client==a);
             b.Text=(Docks.ContainsKey(a)?"●  ":"")+a.Name+(total==0?"":"  "+total);
             b.BackColor=a==active?Color.White:Paper;
-            b.Border=a==active?Line:null;
+            b.Border=a==active?Mix(Color.White,a.Color,50):null;
+            b.ForeColor=a==active?Ink:Muted;
             b.Content=(g,button)=>Tab(g,button,a,total);
             b.Invalidate();
         }

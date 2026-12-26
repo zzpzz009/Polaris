@@ -53,6 +53,7 @@ internal sealed partial class Shell:Form
         nav.Paint+=(_,e)=>e.Graphics.DrawLine(Pens.LightGray,brand.Right+S(7),S(12),brand.Right+S(7),S(40));
         foreach(var app in Client.All){
             var b=ActionButton(app.Name,Paper,Ink,()=>Open(app));
+            b.Radius=10;
             nav.Controls.Add(b);
             tabs[app]=b;
             var panel=new Panel{Visible=false,BackColor=Color.White,Dock=DockStyle.Fill};

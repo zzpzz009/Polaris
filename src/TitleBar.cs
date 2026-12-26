@@ -38,7 +38,7 @@ internal sealed partial class Shell
     }
 
     void ArrangeTabs(FluentButton brand,int width){
-        const int drag=36,step=161;
+        const int drag=36,step=147;
         int right=width-3*CaptionWidth-12;
         int bell=right-207-drag>=tabs.Count*step+132?132:68;
         Place(notifications,right-bell,7,bell,38);
@@ -57,7 +57,7 @@ internal sealed partial class Shell
         }
         for(int i=0;i<Client.All.Length;i++){
             int advance=names==null?S(step):names[i]+padding;
-            tabs[Client.All[i]].SetBounds(x,S(6),advance-S(4),S(40));
+            tabs[Client.All[i]].SetBounds(x,S(8),advance-S(4),S(36));
             x+=advance;
         }
     }

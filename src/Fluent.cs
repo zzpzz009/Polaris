@@ -103,7 +103,6 @@ internal sealed partial class Shell
     }
 
     void Tab(Graphics g,FluentButton b,Client? app,int count){
-        bool selected=app==null?side.Visible:active==app;
         Color accent=app?.Color??Accent;
         int y=(b.Height-S(20))/2;
         var text=app?.Name??"通知中心";
@@ -116,21 +115,11 @@ internal sealed partial class Shell
         int x=(b.Width-iconSpace-labelWidth-extra)/2;
         if(app==null)Write(g,"\uEA8F",Symbols,Accent,new Rectangle(x,0,S(20),b.Height));
         else Mark(g,app,x,y,S(20),Docks.ContainsKey(app));
-        if(!bellOnly)Write(g,text,font,selected?Ink:Muted,new Rectangle(x+iconSpace,0,labelWidth,b.Height));
+        if(!bellOnly)Write(g,text,font,b.ForeColor,new Rectangle(x+iconSpace,0,labelWidth,b.Height));
         if(count>0){
             var badge=new Rectangle(x+iconSpace+S(7)+labelWidth,y,S(25),S(20));
             Box(g,badge,S(10),accent);
             Write(g,count>99?"99+":count.ToString(),Caption,Color.White,badge,TextFormatFlags.HorizontalCenter);
-        }
-        if(selected && app!=null){
-            int width=Math.Min(S(92),b.Width-S(16));
-            if(width<=0)return;
-            var line=new Rectangle((b.Width-width)/2,b.Height-S(4),width,S(3));
-            var edge=Color.FromArgb(0,accent);
-            using var fade=new LinearGradientBrush(line,edge,edge,LinearGradientMode.Horizontal);
-            fade.InterpolationColors=new ColorBlend{
-                Colors=[edge,accent,accent,edge],Positions=[0f,.44f,.56f,1f]};
-            g.FillRectangle(fade,line);
         }
     }
 
