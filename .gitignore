@@ -1,0 +1,7 @@
+/app/
+/work/
+/src/bin/
+/src/obj/
+*.user
+*.zip
+*.log

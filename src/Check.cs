@@ -1,0 +1,156 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+namespace Workspace;
+internal static class Check
+{
+    [DllImport("user32")] static extern nint GetWindow(nint hwnd, uint cmd);
+    [DllImport("user32")] static extern bool GetWindowRect(nint h,out Rectangle r);
+    [DllImport("user32")] static extern uint GetWindowLongW(nint h,int n);
+    static (Rectangle rect,uint style,uint extended,bool visible) State(nint h){
+        GetWindowRect(h,out var r);
+        return (r,GetWindowLongW(h,-16),GetWindowLongW(h,-20),Windows.IsWindowVisible(h));
+    }
+    [DllImport("user32")] static extern bool ClientToScreen(nint win,ref Point point);
+    static Rectangle Surface(nint win,Client app){
+        if(app.Id!="antigravity"){GetWindowRect(win,out var bounds);return bounds;}
+        Point origin=default;
+        if(!Windows.GetClientRect(win,out var content)||!ClientToScreen(win,ref origin))throw new Exception("client area");
+        return new Rectangle(origin.X,origin.Y,origin.X+content.Width,origin.Y+content.Height);
+    }
+    static void Pump(int ms=180){
+        var watch=Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<ms){Application.DoEvents();Thread.Sleep(10);}
+    }
+    static void Require(bool good,string message){if(!good)throw new Exception(message);}
+    internal static int Run(string[] args){
+        if(args is ["--sample",var folder,var id] && Guid.TryParseExact(folder,"N",out _))
+            return Alerts.Receive(["--notify",id],Path.Combine(AppContext.BaseDirectory,"checks","smoke",folder));
+        if(args is ["--fixture"]){
+            using var form=new Form{Text="Workspace · 测试窗口",Size=new Size(604,431)};
+            form.Controls.Add(new TextBox(){Text="test",Dock=DockStyle.Fill,Multiline=true});
+            using var end=new System.Windows.Forms.Timer(){Interval=50000};
+            end.Tick+=(_,_)=>form.Close();end.Start();Application.Run(form);return 0;
+        }
+        if(args is not ["--smoke" or "--scan" or "--real-check"])return 2;
+        var mode=args[0];
+        var dir=Path.Combine(AppContext.BaseDirectory,"checks",mode[2..]);
+        Directory.CreateDirectory(dir);
+        using var output=new StreamWriter(Path.Combine(dir,"result.log")){AutoFlush=true};
+        var foreground=Windows.GetForegroundWindow();
+        List<Process> children=[];
+        Dictionary<Client,nint> targets=[];
+        var inbox=Path.Combine(dir,Guid.NewGuid().ToString("N"));
+        bool pass=false;
+        try{
+            if(mode=="--smoke"){
+                Directory.CreateDirectory(inbox);
+                Alerts.Examples(inbox,Application.ExecutablePath);
+                foreach(var app in Client.All){
+                    var target=Path.Combine(inbox,"sample.json");
+                    var example=Path.Combine(inbox,app.Id+".example.json");
+                    string original=app.Id=="antigravity"?"""{"other":{"Stop":[]}}""":"""{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"old"}]}]},"keep":true}""";
+                    File.WriteAllText(target,original);
+                    Integration.Change(target,example,false);
+                    var modified=File.ReadAllText(target);
+                    Require(modified.Contains("--notify") && modified.Contains(app.Id) && modified.Contains(app.Id=="antigravity"?"other":"old"),"config merge");
+                    File.AppendAllText(target," ");
+                    try{Integration.Change(target,example,true);throw new Exception("rollback clobbered concurrent change");}catch(IOException){}
+                    File.WriteAllText(target,modified);
+                    Integration.Change(target,example,true);
+                    Require(File.ReadAllText(target)==original,"rollback");
+                }
+                output.WriteLine("3 synthetic hook configs: merge / refuse changed config / rollback PASS");
+                foreach(var app in Client.All){
+                    var child=Process.Start(Application.ExecutablePath,"--fixture")!;
+                    children.Add(child);
+                    child.WaitForInputIdle(6000);
+                    Pump();child.Refresh();
+                    targets.Add(app,child.MainWindowHandle);
+                    Require(child.MainWindowHandle!=0,"fixture missing");
+                }
+            }else{
+                var all=Windows.Find();
+                foreach(var app in Client.All){
+                    var wins=all.Where(x=>x.App==app).ToArray();
+                    output.WriteLine($"{app.Id} candidates={wins.Length}");
+                    if(wins.Length==1)targets[app]=wins[0].Win;
+                }
+                Require(targets.Count==3,"need exactly three unambiguous desktop windows");
+                if(mode=="--scan")return 0;
+            }
+            var before=targets.ToDictionary(x=>x.Key,x=>State(x.Value));
+            using var shell=new Shell(inbox,true);
+            shell.Show();Pump();
+            try{
+                if(mode=="--smoke"){
+                    using var bmp=new Bitmap(shell.ClientSize.Width,shell.ClientSize.Height);
+                    shell.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));
+                    bmp.Save(Path.Combine(dir,"home.png"));
+                }
+                foreach(var (app,win) in targets){
+                    Require(shell.Attach(app,win),app.Name+" attach failed: "+shell.StatusText);
+                    Pump();
+                    Require(app.Id=="codex"?GetWindow(win,4)==shell.Handle:Windows.GetParent(win)==shell.Slot(app),"wrong parent or owner");
+                    if(app.Id=="codex")Require((GetWindowLongW(win,-16)&0x40000000)==0,"Codex must retain top-level composition");
+                    if(app.Id=="codex")Require((GetWindowLongW(win,-16)&0xCF0000)==0,"Codex frame");
+                    output.WriteLine(app.Name+" parent/owner PASS");
+                }
+                foreach(var app in Client.All){
+                    shell.SelectTab(app);Pump(260);
+                    foreach(var (a,h) in targets)Require(Windows.IsWindowVisible(h)==(a==app),a.Id+" visibility");
+                    var win=targets[app];
+                    var panel=shell.Slot(app);
+                    GetWindowRect(panel,out var r);var child=Surface(win,app);
+                    output.WriteLine($"{app.Name} visibility PASS fit={r==child} offset={r.X-child.X},{r.Y-child.Y},{r.Width-child.Width},{r.Height-child.Height}");
+                    Require(r==child,app.Name+" size mismatch");
+                }
+                shell.SelectTab(Client.All[0]);Pump();
+                shell.Left+=23;shell.Top+=14;shell.Width-=51;shell.Height-=35;Pump(300);
+                GetWindowRect(shell.Slot(Client.All[0]),out var view);
+                GetWindowRect(targets[Client.All[0]],out var actual);
+                Require(view==actual,"Codex move and fit");
+                output.WriteLine("Codex move and fit PASS");
+                shell.SelectTab(Client.All[2]);Pump(300);
+                var last=targets[Client.All[2]];
+                GetWindowRect(Windows.GetParent(last),out var after);var frame=Surface(last,Client.All[2]);
+                Require(after==frame,"resize failed");output.WriteLine("resize PASS");
+                Directory.CreateDirectory(inbox);
+                if(mode=="--smoke"){
+                    void Send(string id,string payload){
+                        using var receiver=Process.Start(new ProcessStartInfo(Application.ExecutablePath,
+                            $"--sample {Path.GetFileName(inbox)} {id}"){UseShellExecute=false,RedirectStandardInput=true,CreateNoWindow=true})!;
+                        receiver.StandardInput.Write(payload);receiver.StandardInput.Close();
+                        Require(receiver.WaitForExit(5000)&&receiver.ExitCode==0,"hook receiver");
+                    }
+                    Send("claude","""{"session_id":"x","hook_event_name":"StopFailure"}""");
+                    Send("antigravity","""{"conversationId":"test","hookEventName":"Stop","fullyIdle":true,"terminationReason":"NO_TOOL_CALL"}""");
+                    Send("codex","""{"session_id":"a","hook_event_name":"Stop"}""");
+                    for(int i=0;i<2;i++)Send("codex","""{"session_id":"b","hook_event_name":"PermissionRequest"}""");
+                }else{
+                    foreach(var line in new[]{"claude|error|a","antigravity|done|a","codex|done|a","codex|permission|b","codex|permission|b"})
+                        File.WriteAllText(Path.Combine(inbox,Guid.NewGuid()+".evt"),line);
+                }
+                Require(shell.Feed.Read()==4 && shell.Feed.Items.All(n=>n.Unread),"alert/dedup");
+                shell.DrawFeed();
+                var selected=shell.Feed.Items.Single(n=>n.Kind=="permission");
+                shell.OpenNote(selected);Pump();
+                Require(!selected.Unread && shell.Feed.Items.Count(n=>n.Unread)==3 && Windows.IsWindowVisible(targets[Client.All[0]]),"notification navigation");
+                output.WriteLine("3 clients / 4 alerts / dedup / one read / navigation PASS");
+                pass=true;
+            }finally{
+                shell.Close();Pump(400);
+                foreach(var (app,h) in targets){
+                    var now=State(h);var old=before[app];
+                    var ok=Windows.GetParent(h)==0 && GetWindow(h,4)==0 && now==old;
+                    output.WriteLine($"{app.Name} restore={ok} parent={Windows.GetParent(h)} rect={now.rect==old.rect} style={now.style==old.style} extended={now.extended==old.extended} visible={now.visible}");
+                    pass&=ok;
+                }
+            }
+        }catch(Exception e){output.WriteLine(e.Message);pass=false;}
+        finally{
+            foreach(var p in children){if(!p.HasExited)p.CloseMainWindow();p.Dispose();}
+            Windows.SetForegroundWindow(foreground);
+        }
+        output.WriteLine(pass?"PASS":"FAIL");return pass?0:1;
+    }
+}
