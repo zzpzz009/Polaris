@@ -122,7 +122,16 @@ internal sealed partial class Shell
             Box(g,badge,S(10),accent);
             Write(g,count>99?"99+":count.ToString(),Caption,Color.White,badge,TextFormatFlags.HorizontalCenter);
         }
-        if(selected && app!=null)Box(g,new Rectangle(b.Width/2-S(15),b.Height-S(4),S(30),S(3)),S(2),accent);
+        if(selected && app!=null){
+            int width=Math.Min(S(92),b.Width-S(16));
+            if(width<=0)return;
+            var line=new Rectangle((b.Width-width)/2,b.Height-S(4),width,S(3));
+            var edge=Color.FromArgb(0,accent);
+            using var fade=new LinearGradientBrush(line,edge,edge,LinearGradientMode.Horizontal);
+            fade.InterpolationColors=new ColorBlend{
+                Colors=[edge,accent,accent,edge],Positions=[0f,.44f,.56f,1f]};
+            g.FillRectangle(fade,line);
+        }
     }
 
     class Surface:Panel
