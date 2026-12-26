@@ -152,6 +152,39 @@ var mixed=await Task.Run(()=>{
     return true;
 });
 Check(mixed,"200 background refreshes with three sources, partial index and missing database");
+var one=Guid.NewGuid().ToString("D");
+var two=Guid.NewGuid().ToString("D");
+if(Client.All.SingleOrDefault(c=>c.Id=="codex") is {} codex){
+    File.AppendAllText(idx,$"{{\"id\":\"{one}\",\"thread_name\":\"重复标题\"}}\n{{\"id\":\"{two}\",\"thread_name\":\"重复标题\"}}\n");
+    var match=titles.Resolve(codex,ConversationTitles.Key(codex.Id,two));
+    Check(match?.Target==two && codex.ConversationLink(match.Value.Target)=="codex://threads/"+two,
+        "same title routes by exact Codex thread key");
+    Check(titles.Resolve(codex,ConversationTitles.Key("claude",two))==null,"no cross-client target");
+    Check(codex.ConversationLink("new?prompt=test")==null && codex.ConversationLink(one+"/other")==null,
+        "no Codex commands or arbitrary route suffix");
+}
+if(Client.All.SingleOrDefault(c=>c.Id=="claude") is {} desktop){
+    void Host(string id)=>File.WriteAllText(Path.Combine(folder.FullName,"local_"+id+".json"),
+        System.Text.Json.JsonSerializer.Serialize(new{sessionId="local_"+id,cliSessionId=one,title="Desktop"}));
+    Host(two);
+    string cliKey=ConversationTitles.Key(desktop.Id,one);
+    var host=titles.Resolve(desktop,cliKey);
+    Check(host?.Target=="local_"+two && desktop.ConversationLink(host.Value.Target)=="claude://claude.ai/epitaxy/local_"+two,
+        "Claude CLI ID routes to a different verified Desktop ID");
+    Check(titles.Resolve(desktop,ConversationTitles.Key(desktop.Id,"local_"+two))==host,"desktop key resolves same host");
+    Check(desktop.ConversationLink(one)==null && desktop.ConversationLink("local_"+two+"?prompt=a")==null,
+        "reject CLI ID and prompt as host");
+    Host(Guid.NewGuid().ToString("D"));
+    Check(titles.Resolve(desktop,cliKey)==null,"ambiguous Claude mapping stays unresolved");
+}
+if(Client.All.SingleOrDefault(c=>c.Id=="antigravity") is {} gravity){
+    var check=gravity.GetType().GetMethod("MatchesConversation",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!;
+    bool Matches(string url,bool document=false)=>(bool)check.Invoke(null,[url,ConversationTitles.Key(gravity.Id,one),document])!;
+    string prefix="http://127.0.0.1:3167/c/";
+    Check(Matches(prefix+one) && Matches(prefix+one+"?project="+two,true),"Antigravity link and active project document");
+    Check(!Matches(prefix+two+"?project="+one,true) && !Matches(prefix+one+"?prompt=test") &&
+        !Matches("https://example.org/c/"+one) && !Matches(prefix+one+"/other"),"reject wrong thread and unrelated links");
+}
 var recoveredPath=Path.Combine(root,"recovered");
 var recovered=new Feed(recoveredPath);
 long stamp0=new DateTimeOffset(now).ToUnixTimeSeconds();

@@ -42,10 +42,27 @@ internal sealed class ConversationTitles
         }
         foreach(string app in keys.Select(k=>k.App).Distinct()){
             try{
-                Client.All.FirstOrDefault(c=>c.Id==app)?.ReadTitles(this,(id,title,replace)=>Put(app,id,title,replace));
+                Client.All.FirstOrDefault(c=>c.Id==app)?.ReadTitles(this,(id,title,replace,_)=>Put(app,id,title,replace));
             }catch(Exception e) when(e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException){}
         }
         return found;
+    }
+
+    // Resolve only against this adapter's local index. Never write the original ID to history.
+    internal (string Target,string Title)? Resolve(Client app,string key){
+        (string Target,string Title)? found=null;
+        bool ambiguous=false;
+        try{
+            app.ReadTitles(this,(id,title,replace,target)=>{
+                if(id.Length is 0 or >256 || target.Length is 0 or >256 || Key(app.Id,id)!=key)return;
+                if(found is {} old){
+                    if(old.Target!=target)ambiguous=true;
+                    if(!replace)return;
+                }
+                found=(target,Clean(title));
+            });
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException){}
+        return ambiguous?null:found;
     }
 
     // Windows includes SQLite. Open client databases read-only and never query messages.

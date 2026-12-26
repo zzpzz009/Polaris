@@ -277,6 +277,13 @@ internal static class Check
                     }
                     output.WriteLine("Home, launcher, compact tabs, badges and sidebar fit PASS");
                 }
+                if(mode=="--smoke" && selected.Kind!="attention"){
+                    shell.TestNavigation=_=>"定位失败";
+                    shell.OpenNote(selected);Pump();
+                    Require(selected.Unread && shell.StatusText.Contains("定位失败"),"missed destination must remain unread");
+                    shell.TestNavigation=n=>n.Client==selected.Client && n.Key==selected.Key?null:"wrong destination";
+                    output.WriteLine("Failed navigation retains unread; retry targets exact client and session PASS");
+                }
                 shell.OpenNote(selected);Pump();
                 Require(!selected.Unread && shell.Feed.Items.Count(n=>n.Unread)==expected-1 && Windows.IsWindowVisible(targets[selected.Client]),"notification navigation");
                 output.WriteLine($"{targets.Count} clients / {expected} alerts / dedup / one read / navigation PASS");

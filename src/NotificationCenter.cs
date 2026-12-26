@@ -12,6 +12,7 @@ internal sealed partial class Shell
     static readonly Color Amber=Color.FromArgb(153,76,15), Red=Color.FromArgb(176,51,59);
     FluentButton settings=null!,sound=null!,markAll=null!;
     Note? pendingNote,balloonTarget;
+    CancellationTokenSource? navigation;
     int filter,mode;
     string warning="";
     string ModePath=>Path.Combine(Program.Home,"reminders.txt");
@@ -133,6 +134,45 @@ internal sealed partial class Shell
         Open(note.Client,note);
     }
 
+    // Both attached windows and clients started on demand arrive here after selection.
+    async void FollowNote(Note note){
+        if(note.Kind=="attention" || note.Key==""){
+            Feed.MarkRead(note);DrawFeed();return;
+        }
+        var app=note.Client;
+        var dock=Docks[app];
+        using var request=new CancellationTokenSource(TimeSpan.FromSeconds(9));
+        navigation=request;
+        status.Text=app.Name+"    ·    正在定位原对话…";
+        string? failure;
+        try{
+            var token=request.Token;
+            // Fixture windows must never launch a real client's URI.
+            failure=test?TestNavigation?.Invoke(note):
+                await Task.Run(()=>app.Navigate(new ConversationWindow(dock.Window,token),titles,note.Key),token)
+                    .WaitAsync(token);
+        }catch(OperationCanceledException){
+            failure="定位已取消或超时，请重试。";
+        }catch(Exception){
+            failure="无法打开原对话，请检查桌面客户端和系统链接设置。";
+        }
+        if(navigation!=request)return;
+        navigation=null;
+        if(IsDisposed || Disposing || active!=app || Docks.GetValueOrDefault(app)!=dock || !dock.Alive)return;
+        if(failure==null){
+            // A newer event for the same thread may have arrived while navigating.
+            Feed.MarkRead(note);DrawFeed();
+            status.Text=app.Name+"    ·    已定位原对话";
+        }else status.Text=app.Name+"    ·    "+failure;
+    }
+
+    internal Func<Note,string?>? TestNavigation;
+
+    void CancelNavigation(){
+        navigation?.Cancel();
+        navigation=null;
+    }
+
     internal void DrawFeed(){
         var unread=Feed.Items.Where(n=>n.Unread).ToList();
         int important=unread.Count(n=>n.Priority>0);
@@ -215,7 +255,8 @@ internal sealed partial class Shell
                 Write(g,note.Title,Caption,color,new Rectangle(S(36),y,S(106),S(22)));
                 Write(g,note.Detail,Caption,Muted,new Rectangle(S(143),y,w-S(157),S(22)),TextFormatFlags.Right);
             };
-            tips.SetToolTip(b,b.AccessibleName+"\n"+(note.Detail==""?"":note.Detail+" · ")+"点击切换到该客户端");
+            tips.SetToolTip(b,b.AccessibleName+"\n"+(note.Detail==""?"":note.Detail+" · ")+
+                (note.Kind=="attention"?"点击切换到该客户端":"点击定位原对话"));
             rows.Controls.Add(b);
         }
         rows.ResumeLayout();

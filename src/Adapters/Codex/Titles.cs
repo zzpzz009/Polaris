@@ -5,9 +5,9 @@ namespace Workspace;
 
 internal sealed partial class CodexClient
 {
-    internal override void ReadTitles(ConversationTitles paths,Action<string,string,bool> publish){
+    internal override void ReadTitles(ConversationTitles paths,Action<string,string,bool,string> publish){
         string codex=paths.Home==null?Path.GetDirectoryName(HookPath)!:Path.Combine(paths.Home,".codex");
-        void put(string id,string title)=>publish(id,title,true);
+        void put(string id,string title)=>publish(id,title,true,id);
         ReadPairs(Path.Combine(codex,"state_5.sqlite"),
             "SELECT id,name FROM threads WHERE archived=0 AND length(name)>0",
             put);

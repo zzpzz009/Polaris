@@ -4,8 +4,8 @@ namespace Workspace;
 
 internal sealed partial class ClaudeClient
 {
-    readonly Dictionary<string,(DateTime Stamp,string Id,string Desktop,string Title)> claudeFiles=new();
-    internal override void ReadTitles(ConversationTitles paths,Action<string,string,bool> put){
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,(DateTime Stamp,string Id,string Desktop,string Title)> claudeFiles=new();
+    internal override void ReadTitles(ConversationTitles paths,Action<string,string,bool,string> put){
         string claude=paths.Home==null?Path.GetDirectoryName(HookPath)!:Path.Combine(paths.Home,".claude");
         var dirs=from root in new[]{paths.Local,paths.Roaming}
                  from client in new[]{"Claude-3p","Claude"}
@@ -26,8 +26,8 @@ internal sealed partial class ClaudeClient
                             Field(obj,desktop?"sessionId":"hostSessionId")??"",Field(obj,desktop?"title":"name")??"");
                         claudeFiles[file.FullName]=row;
                     }
-                    put(row.Id,row.Title,false);
-                    put(row.Desktop,row.Title,false);
+                    put(row.Id,row.Title,false,row.Desktop);
+                    put(row.Desktop,row.Title,false,row.Desktop);
                 }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){}
             }
         }

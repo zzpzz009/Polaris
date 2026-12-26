@@ -47,7 +47,7 @@ internal abstract partial class Client(int order,string id,string name,Color col
         obj.ValueKind==JsonValueKind.Object && obj.TryGetProperty(key,out var v) && v.ValueKind==JsonValueKind.String
             ?v.GetString():null;
 
-    internal virtual void ReadTitles(ConversationTitles paths,Action<string,string,bool> put){}
+    internal virtual void ReadTitles(ConversationTitles paths,Action<string,string,bool,string> put){}
     internal virtual Func<long,long,List<(string Key,long Seconds)>>? CompletionReader=>null;
 }
 

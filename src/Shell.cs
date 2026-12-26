@@ -105,6 +105,7 @@ internal sealed partial class Shell:Form
             }
         };
         FormClosing+=(_,e)=>{
+            CancelNavigation();
             timer.Stop();
             foreach(var app in Docks.Keys.ToArray())Release(app);
             if(Docks.Count!=0){
@@ -135,6 +136,8 @@ internal sealed partial class Shell:Form
         catch(Exception ex){status.Text=ex.Message;}
     }
     internal void SelectTab(Client? app){
+        CancelNavigation();
+        waiting=null;pendingNote=null;
         active=app;
 
         home.Visible=app==null;
@@ -183,13 +186,14 @@ internal sealed partial class Shell:Form
         else if(Docks.Count==0)status.Text="没有找到可接入的窗口。点击上方标签可启动客户端。";
     }
     internal void Open(Client app,Note? note=null){
+        CancelNavigation();
         waiting=null;
         pendingNote=null;
         void OpenWindow(nint hwnd){
-            if(Attach(app,hwnd) && note!=null){Feed.MarkRead(note);DrawFeed();}
+            if(Attach(app,hwnd) && note!=null)FollowNote(note);
         }
         if(Docks.TryGetValue(app,out var dock)){
-            if(dock.Alive){if(note!=null)Feed.MarkRead(note);SelectTab(app);return;}
+            if(dock.Alive){SelectTab(app);if(note!=null)FollowNote(note);return;}
             Release(app);
         }
         var wins=Windows.Find().Where(w=>w.App==app).ToList();
