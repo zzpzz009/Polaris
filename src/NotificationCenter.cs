@@ -39,9 +39,10 @@ internal sealed partial class Shell
     void ArrangeInbox(int height){
         int step=(SideWidth-30)/3;
         for(int i=0;i<filters.Length;i++)Place(filters[i],17+i*step,59,step-4,32);
-        Place(rows,15,104,SideWidth-15,Math.Max(80,height-267));
-        Place(settings,15,height-153,158,38);
-        Place(sound,181,height-153,SideWidth-196,38);
+        int footer=height-HeaderHeight-38-2-53;
+        Place(rows,15,104,SideWidth-15,Math.Max(80,footer-114));
+        Place(settings,15,footer,158,38);
+        Place(sound,181,footer,SideWidth-196,38);
     }
 
     void SetMode(int value){

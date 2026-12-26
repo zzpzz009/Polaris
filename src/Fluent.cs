@@ -43,7 +43,9 @@ internal sealed partial class Shell
         internal string Symbol="";
         internal Color? Border;
         internal int Radius=7;
+        internal bool CloseButton;
         bool hover,down;
+        internal Color GlyphColor=>CloseButton && hover?Color.White:ForeColor;
         protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
         protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=down=false;Invalidate();}
         protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);down=true;Invalidate();}
@@ -54,6 +56,7 @@ internal sealed partial class Shell
             g.Clear(Parent?.BackColor??Color.White);
             float scale=DeviceDpi/96f;
             var fill=Enabled && (hover||down)?Mix(BackColor,BackColor==Accent?Ink:Accent,down?17:8):BackColor;
+            if(CloseButton && hover)fill=Color.FromArgb(196,43,28);
             Box(g,ClientRectangle,Radius*scale,fill,hover && Border.HasValue?Mix(Border.Value,Accent,42):Border);
             if(Content!=null)Content(g,this);
             else{
@@ -122,19 +125,22 @@ internal sealed partial class Shell
         var font=app==null?Body:ClientFont;
         int extra=count==0?0:S(32);
         int labelWidth=Math.Min(b.Width-S(42)-extra,TextRenderer.MeasureText(g,text,font,Size.Empty,TextFormatFlags.NoPadding).Width+S(2));
-        int x=(b.Width-S(28)-labelWidth-extra)/2;
+        bool bellOnly=app==null && b.Width<S(100);
+        if(bellOnly)labelWidth=0;
+        int iconSpace=S(bellOnly?20:28);
+        int x=(b.Width-iconSpace-labelWidth-extra)/2;
         if(app==null)Write(g,"\uEA8F",Symbols,Accent,new Rectangle(x,0,S(20),b.Height));
         else Mark(g,app,x,y,S(20),Docks.ContainsKey(app));
-        Write(g,text,font,selected?Ink:Muted,new Rectangle(x+S(28),0,labelWidth,b.Height));
+        if(!bellOnly)Write(g,text,font,selected?Ink:Muted,new Rectangle(x+iconSpace,0,labelWidth,b.Height));
         if(count>0){
-            var badge=new Rectangle(x+S(35)+labelWidth,y,S(25),S(20));
+            var badge=new Rectangle(x+iconSpace+S(7)+labelWidth,y,S(25),S(20));
             Box(g,badge,S(10),accent);
             Write(g,count>99?"99+":count.ToString(),Caption,Color.White,badge,TextFormatFlags.HorizontalCenter);
         }
         if(selected && app!=null)Box(g,new Rectangle(b.Width/2-S(15),b.Height-S(4),S(30),S(3)),S(2),accent);
     }
 
-    sealed class Surface:Panel
+    class Surface:Panel
     {
         internal Surface(){DoubleBuffered=true;ResizeRedraw=true;}
     }

@@ -1,0 +1,75 @@
+using System.Runtime.InteropServices;
+
+namespace Workspace;
+
+internal sealed partial class Shell
+{
+    const int HeaderHeight=52, CaptionWidth=46;
+    const int WM_NCCALCSIZE=0x83, WM_NCHITTEST=0x84, WM_PRINT=0x317, PRF_NONCLIENT=2;
+    const int HTTRANSPARENT=-1, HTCLIENT=1, HTCAPTION=2, HTTOP=12, HTTOPLEFT=13, HTTOPRIGHT=14;
+    static readonly Font CaptionGlyph=new("Segoe Fluent Icons",8);
+    FluentButton minimize=null!,maximize=null!,close=null!;
+
+    // Let Windows handle dragging, double-click and the system menu on empty space.
+    sealed class TitleStrip:Surface
+    {
+        protected override void WndProc(ref Message m){
+            if(m.Msg==WM_NCHITTEST){m.Result=HTTRANSPARENT;return;}
+            base.WndProc(ref m);
+        }
+    }
+
+    void SetUpCaption(){
+        FluentButton ControlButton(string name,string symbol,Action action){
+            var button=ActionButton(name,Paper,Ink,action,symbol);
+            button.Cursor=Cursors.Default;
+            button.Radius=1;
+            button.Content=(g,b)=>Write(g,b.Symbol,CaptionGlyph,b.GlyphColor,
+                b.ClientRectangle,TextFormatFlags.HorizontalCenter);
+            nav.Controls.Add(button);
+            tips.SetToolTip(button,name);
+            return button;
+        }
+        minimize=ControlButton("最小化","\uE921",()=>WindowState=FormWindowState.Minimized);
+        maximize=ControlButton("最大化","\uE922",()=>WindowState=WindowState==FormWindowState.Maximized
+            ?FormWindowState.Normal:FormWindowState.Maximized);
+        close=ControlButton("关闭","\uE8BB",Close);
+        close.CloseButton=true;
+    }
+
+    void ArrangeCaption(){
+        int right=ClientSize.Width;
+        void PlaceRight(FluentButton b,int index)=>b.SetBounds(right-S(index*CaptionWidth),0,
+            S(index*CaptionWidth)-S((index-1)*CaptionWidth),S(HeaderHeight));
+        PlaceRight(close,1);PlaceRight(maximize,2);PlaceRight(minimize,3);
+        bool full=WindowState==FormWindowState.Maximized;
+        string title=full?"还原":"最大化";
+        if(maximize.Text!=title){
+            maximize.Symbol=full?"\uE923":"\uE922";
+            maximize.Text=title;
+            tips.SetToolTip(maximize,title);
+        }
+    }
+
+    bool HandleTitleBar(ref Message m){
+        // Do not let PrintWindow / DrawToBitmap draw a legacy caption over the strip.
+        if(m.Msg==WM_PRINT)m.LParam&=~PRF_NONCLIENT;
+        if(m.Msg==WM_NCCALCSIZE && m.WParam!=0){
+            // Preserve the system resize frame on the other edges. When maximized
+            // the invisible frame lies outside the monitor on all four sides.
+            int left=Marshal.ReadInt32(m.LParam),top=Marshal.ReadInt32(m.LParam,4);
+            base.WndProc(ref m);
+            int inset=Windows.IsZoomed(m.HWnd)?Marshal.ReadInt32(m.LParam)-left:0;
+            Marshal.WriteInt32(m.LParam,4,top+inset);
+            m.Result=0;
+            return true;
+        }
+        if(m.Msg!=WM_NCHITTEST)return false;
+        var p=PointToClient(new Point(unchecked((int)m.LParam)));
+        if(p.Y<0 || p.Y>=nav.Height || p.X<0 || p.X>=ClientSize.Width)return false;
+        if(p.Y<S(5) && !Windows.IsZoomed(m.HWnd))
+            m.Result=p.X<S(8)?HTTOPLEFT:p.X>=ClientSize.Width-S(8)?HTTOPRIGHT:HTTOP;
+        else m.Result=nav.GetChildAtPoint(p)==null?HTCAPTION:HTCLIENT;
+        return true;
+    }
+}

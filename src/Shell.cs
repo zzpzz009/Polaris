@@ -4,7 +4,8 @@ namespace Workspace;
 internal sealed partial class Shell:Form
 {
     const int SideWidth=322;
-    readonly Surface nav=new(){BackColor=Paper},side=new(){BackColor=Paper},
+    readonly TitleStrip nav=new(){BackColor=Paper};
+    readonly Surface side=new(){BackColor=Paper},
         home=new(){BackColor=Paper},bottom=new(){BackColor=Color.White};
     readonly Panel stage=new(){BackColor=Paper};
     readonly FlowLayoutPanel rows=new(){AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false};
@@ -47,7 +48,7 @@ internal sealed partial class Shell:Form
         };
         tips.SetToolTip(brand,"返回工作台 · "+VersionLabel);
         nav.Controls.Add(brand);
-        nav.Paint+=(_,e)=>e.Graphics.DrawLine(Pens.LightGray,S(192),S(16),S(192),S(44));
+        nav.Paint+=(_,e)=>e.Graphics.DrawLine(Pens.LightGray,S(192),S(12),S(192),S(40));
         foreach(var app in Client.All){
             var b=ActionButton(app.Name,Paper,Ink,()=>Open(app));
             nav.Controls.Add(b);
@@ -60,6 +61,8 @@ internal sealed partial class Shell:Form
         }
         notifications=ActionButton("通知中心",Paper,Ink,()=>{side.Visible=!side.Visible;Arrange();DrawFeed();});
         nav.Controls.Add(notifications);
+        tips.SetToolTip(notifications,"通知中心");
+        SetUpCaption();
         release=ActionButton("分离当前窗口",Color.White,Muted,()=>{if(active!=null)Release(active);},"\uE8A7");
         bottom.Controls.AddRange([status,release]);
         bottom.Paint+=(_,e)=>{
@@ -73,12 +76,16 @@ internal sealed partial class Shell:Form
         BuildHome();
         home.Dock=DockStyle.Fill;
         void LayoutContent(){
+            if(WindowState==FormWindowState.Minimized)return;
             int w=(int)(ClientSize.Width*96d/DeviceDpi);
             int h=(int)(ClientSize.Height*96d/DeviceDpi);
-            Place(brand,8,8,177,44);
-            int step=Math.Min(161,(w-376)/3);
-            for(int i=0;i<3;i++)Place(tabs[Client.All[i]],207+step*i,9,step-4,42);
-            Place(notifications,w-148,11,132,38);
+            Place(brand,8,4,177,44);
+            bool compact=w<1024;
+            int step=compact?125:161;
+            for(int i=0;i<3;i++)Place(tabs[Client.All[i]],207+step*i,6,i==2?161:step-4,40);
+            int bell=compact?68:132;
+            Place(notifications,w-3*CaptionWidth-12-bell,7,bell,38);
+            ArrangeCaption();
             Place(status,33,0,w-190,38);
             Place(release,w-151,3,137,32);
             Place(heading,18,11,146,40);
@@ -116,8 +123,8 @@ internal sealed partial class Shell:Form
     void Arrange(){
         if(WindowState==FormWindowState.Minimized)return;
         int w=ClientSize.Width,h=ClientSize.Height,sw=side.Visible?S(SideWidth):0;
-        nav.SetBounds(0,0,w,S(60));bottom.SetBounds(0,h-S(38),w,S(38));
-        int top=S(60)+1, height=h-S(38)-top-1;
+        nav.SetBounds(0,0,w,S(HeaderHeight));bottom.SetBounds(0,h-S(38),w,S(38));
+        int top=S(HeaderHeight)+1, height=h-S(38)-top-1;
         side.SetBounds(w-sw,top,sw,height);
         stage.SetBounds(0,top,w-sw-(sw>0?1:0),height);
     }
@@ -224,6 +231,7 @@ internal sealed partial class Shell:Form
     [DllImport("user32")]static extern bool RegisterShellHookWindow(nint hwnd);
     [DllImport("user32")]static extern bool DeregisterShellHookWindow(nint hwnd);
     protected override void WndProc(ref Message m){
+        if(HandleTitleBar(ref m))return;
         if(shellMessage!=0 && m.Msg==shellMessage && m.WParam==0x8006){
             nint hwnd=m.LParam;
             BeginInvoke(()=>{

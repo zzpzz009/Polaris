@@ -6,6 +6,39 @@ internal static class Check
     [DllImport("user32")] static extern nint GetWindow(nint hwnd, uint cmd);
     [DllImport("user32")] static extern bool GetWindowRect(nint h,out Rectangle r);
     [DllImport("user32")] static extern uint GetWindowLongW(nint h,int n);
+    [DllImport("user32")] static extern nint SendMessageW(nint h,int message,nint w,nint l);
+    static IEnumerable<Button> Buttons(Control parent){
+        foreach(Control c in parent.Controls){
+            if(c is Button b)yield return b;
+            else foreach(var child in Buttons(c))yield return child;
+        }
+    }
+    static void CheckHeader(Shell shell){
+        Button Find(string name)=>Buttons(shell).Single(b=>b.Text==name);
+        var bar=Find("Polaris").Parent!;
+        int x=(bar.Controls.OfType<Button>().Single(b=>b.Text.Contains("Antigravity")).Right+
+            bar.Controls.OfType<Button>().Single(b=>b.Text.StartsWith("通知中心")).Left)/2;
+        var p=bar.PointToScreen(new Point(x,bar.Height/2));
+        nint pos=(p.X&65535)|(p.Y<<16);
+        Require(bar.PointToScreen(Point.Empty).Y==shell.Top,"extra title row");
+        Require(SendMessageW(bar.Handle,0x84,0,pos)==-1 && SendMessageW(shell.Handle,0x84,0,pos)==2,"caption drag area");
+        Require(bar.Controls.OfType<Button>().All(b=>b.Top<=bar.Height/2 && b.Bottom>=bar.Height/2),"misaligned header");
+        var initial=shell.Bounds;
+        SendMessageW(shell.Handle,0xA3,2,pos);Pump(320);
+        var work=Screen.FromControl(shell).WorkingArea;
+        Require(shell.WindowState==FormWindowState.Maximized && shell.RectangleToScreen(shell.ClientRectangle)==work,
+            $"maximize fit {shell.RectangleToScreen(shell.ClientRectangle)} vs {work}");
+        Find("还原").PerformClick();Pump(320);
+        Require(shell.Bounds==initial,"restore bounds");
+        Find("最大化").PerformClick();Pump(320);
+        Require(shell.WindowState==FormWindowState.Maximized,"maximize button");
+        SendMessageW(shell.Handle,0xA3,2,pos);Pump(320);
+        Require(shell.Bounds==initial,"double click restore");
+        Find("最小化").PerformClick();Pump(320);
+        Require(shell.WindowState==FormWindowState.Minimized,"minimize button");
+        shell.WindowState=FormWindowState.Normal;Pump(320);
+        Require(shell.Bounds==initial,"restore from minimized");
+    }
     static (Rectangle rect,uint style,uint extended,bool visible) State(nint h){
         GetWindowRect(h,out var r);
         return (r,GetWindowLongW(h,-16),GetWindowLongW(h,-20),Windows.IsWindowVisible(h));
@@ -95,6 +128,8 @@ internal static class Check
                     var product=FileVersionInfo.GetVersionInfo(Application.ExecutablePath).ProductVersion;
                     Require("v"+product==Shell.VersionLabel && shell.Text.Contains(Shell.VersionLabel),"desktop version mismatch");
                     output.WriteLine($"Polaris {Shell.VersionLabel} version PASS");
+                    CheckHeader(shell);
+                    output.WriteLine("Single header, caption hit test, double click, maximize fit, minimize and restore PASS");
                     using var bmp=new Bitmap(shell.Width,shell.Height);
                     shell.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));
                     bmp.Save(Path.Combine(dir,"home.png"));
@@ -168,12 +203,6 @@ internal static class Check
                     string persisted=File.ReadAllText(Path.Combine(inbox,"history.json"));
                     Require(!persisted.Contains("private words") && !persisted.Contains("confidential"),"private content leaked");
                     Require(shell.Feed.Items.Single(n=>n.Client.Id=="antigravity").Project=="Project-Y","workspace label");
-                    static IEnumerable<Button> Buttons(Control parent){
-                        foreach(Control c in parent.Controls){
-                            if(c is Button b)yield return b;
-                            else foreach(var child in Buttons(c))yield return child;
-                        }
-                    }
                     Buttons(shell).Single(b=>b.Text=="Polaris").PerformClick();Pump();
                     Require(targets.Values.All(h=>!Windows.IsWindowVisible(h)),"home leaves a native client visible");
                     using var snapshot=new Bitmap(shell.Width,shell.Height);
@@ -222,7 +251,9 @@ internal static class Check
                 output.WriteLine("second permission across turns survives debounce PASS");
                 pass=true;
             }finally{
-                shell.Close();Pump(400);
+                if(mode=="--smoke" && pass)Buttons(shell).Single(b=>b.Text=="关闭").PerformClick();
+                else shell.Close();
+                Pump(400);
                 foreach(var (app,h) in targets){
                     var now=State(h);var old=before[app];
                     var ok=Windows.GetParent(h)==0 && GetWindow(h,4)==0 && now==old;
