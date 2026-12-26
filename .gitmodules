@@ -1,0 +1,12 @@
+[submodule "core"]
+	path = core
+	url = https://github.com/zzpzz009/Polaris.git
+	branch = core
+[submodule "frontend"]
+	path = frontend
+	url = https://github.com/zzpzz009/Polaris.git
+	branch = frontend
+[submodule "platform"]
+	path = platform
+	url = https://github.com/zzpzz009/Polaris.git
+	branch = platform
