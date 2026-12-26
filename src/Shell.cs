@@ -3,19 +3,19 @@ using System.Runtime.InteropServices;
 namespace Workspace;
 internal sealed partial class Shell:Form
 {
-    static readonly Color Ink=Color.FromArgb(26,41,57), Muted=Color.FromArgb(84,101,119),
-        Paper=Color.FromArgb(245,248,251), Teal=Color.FromArgb(0,105,98), Line=Color.FromArgb(224,231,237);
-    readonly Panel nav=new(){BackColor=Ink}, stage=new(){BackColor=Paper}, side=new(){BackColor=Color.White},
-        home=new(){BackColor=Paper}, bottom=new(){BackColor=Color.White};
+    const int SideWidth=322;
+    readonly Surface nav=new(){BackColor=Paper},side=new(){BackColor=Paper},
+        home=new(){BackColor=Paper},bottom=new(){BackColor=Color.White};
+    readonly Panel stage=new(){BackColor=Paper};
     readonly FlowLayoutPanel rows=new(){AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false};
     readonly Label status=LabelOf("",9,Muted);
     readonly Dictionary<Client,Panel> slots=[];
-    readonly Dictionary<Client,Button> tabs=[];
+    readonly Dictionary<Client,FluentButton> tabs=[];
     internal readonly Dictionary<Client,Workspace.Dock> Docks=[];
     internal readonly Feed Feed;
     readonly System.Windows.Forms.Timer timer=new(){Interval=850};
-    readonly Button notifications,release;
-    readonly NotifyIcon tray=new(){Icon=SystemIcons.Application,Text="AI Workspace"};
+    readonly FluentButton notifications,release;
+    readonly NotifyIcon tray=new();
     readonly bool test;
     Client? active,waiting;
     DateTime deadline;
@@ -23,19 +23,14 @@ internal sealed partial class Shell:Form
     static Label LabelOf(string text,float size,Color color,bool bold=false)=>new(){
         Text=text,Font=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular),
         ForeColor=color,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
-    static Button ActionButton(string text,Color bg,Color fg,Action action,float size=10){
-        var b=new Button{Text=text,FlatStyle=FlatStyle.Flat,BackColor=bg,ForeColor=fg,Cursor=Cursors.Hand,
-            Font=new Font("Microsoft YaHei UI",size,FontStyle.Bold),UseVisualStyleBackColor=false,UseMnemonic=false};
-        b.FlatAppearance.BorderSize=0;
-        b.FlatAppearance.MouseOverBackColor=ControlPaint.Light(bg,.18f);
-        b.Click+=(_,_)=>action();
-        return b;
-    }
     void Place(Control c,int x,int y,int w,int h)=>c.SetBounds(S(x),S(y),S(w),S(h));
     public Shell(string inbox,bool testing=false){
         test=testing;
         Feed=new(inbox);
-        Text="AI Workspace   ·   原生工作台";
+        Text="Polaris 工作台   ·   "+VersionLabel;
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application;
+        tray.Icon=Icon;
+        tray.Text=Text;
         AutoScaleMode=AutoScaleMode.None;
         StartPosition=FormStartPosition.CenterScreen;
         MinimumSize=new Size(S(910),S(590));
@@ -44,10 +39,17 @@ internal sealed partial class Shell:Form
         BackColor=Line;
         Controls.AddRange([nav,bottom,side,stage]);
         stage.Controls.Add(home);
-        var brand=ActionButton("◈    Workspace",Ink,Color.White,()=>SelectTab(null),11);
+        var brand=ActionButton("Polaris",Paper,Ink,()=>SelectTab(null));
+        brand.Content=(g,b)=>{
+            g.DrawIcon(Icon!,new Rectangle(S(8),S(7),S(30),S(30)));
+            Write(g,"Polaris",BrandFont,Ink,new Rectangle(S(46),0,S(72),b.Height));
+            Write(g,VersionLabel,Caption,Muted,new Rectangle(S(119),S(2),S(55),b.Height));
+        };
+        tips.SetToolTip(brand,"返回工作台 · "+VersionLabel);
         nav.Controls.Add(brand);
+        nav.Paint+=(_,e)=>e.Graphics.DrawLine(Pens.LightGray,S(192),S(16),S(192),S(44));
         foreach(var app in Client.All){
-            var b=ActionButton(app.Name,Ink,Color.White,()=>Open(app));
+            var b=ActionButton(app.Name,Paper,Ink,()=>Open(app));
             nav.Controls.Add(b);
             tabs[app]=b;
             var panel=new Panel{Visible=false,BackColor=Color.White,Dock=DockStyle.Fill};
@@ -56,34 +58,32 @@ internal sealed partial class Shell:Form
             slots[app]=panel;
             stage.Controls.Add(panel);
         }
-        notifications=ActionButton("通知",Ink,Color.White,()=>{side.Visible=!side.Visible;Arrange();DrawFeed();});
+        notifications=ActionButton("通知中心",Paper,Ink,()=>{side.Visible=!side.Visible;Arrange();DrawFeed();});
         nav.Controls.Add(notifications);
-        release=ActionButton("分离当前窗口",Paper,Muted,()=>{if(active!=null)Release(active);},9);
+        release=ActionButton("分离当前窗口",Color.White,Muted,()=>{if(active!=null)Release(active);},"\uE8A7");
         bottom.Controls.AddRange([status,release]);
+        bottom.Paint+=(_,e)=>{
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var brush=new SolidBrush(Docks.Count>0?Color.FromArgb(21,144,99):Muted);
+            e.Graphics.FillEllipse(brush,S(18),S(15),S(8),S(8));
+        };
         var heading=LabelOf("通知中心",13,Ink,true);
-        var read=ActionButton("全部已读",Paper,Teal,()=>{Feed.MarkAllRead();DrawFeed();},9);
+        var read=ActionButton("全部已读",Paper,Accent,()=>{Feed.MarkAllRead();DrawFeed();},"\uE73E");
         SetUpInbox(heading,read);
-        var hero=LabelOf("选择一个客户端开始",23,Ink,true);
-        var hint=LabelOf("点击标签可接入已打开的窗口，或启动对应的桌面应用。",10,Muted);
-        var all=ActionButton("接入已打开的窗口   →",Teal,Color.White,AttachOpen,11);
-        var safety=LabelOf("退出工作台时，窗口会回到桌面，客户端继续运行。",9,Muted);
-        home.Controls.AddRange([hero,hint,all,safety]);
+        BuildHome();
         home.Dock=DockStyle.Fill;
         void LayoutContent(){
             int w=(int)(ClientSize.Width*96d/DeviceDpi);
             int h=(int)(ClientSize.Height*96d/DeviceDpi);
-            Place(brand,8,7,153,42);
-            for(int i=0;i<3;i++)Place(tabs[Client.All[i]],171+161*i,7,158,42);
-            Place(notifications,w-133,7,119,42);
-            Place(status,18,0,w-190,38);
-            Place(release,w-151,4,137,30);
-            Place(heading,18,12,144,42);
-            Place(read,188,17,88,31);
+            Place(brand,8,8,177,44);
+            int step=Math.Min(161,(w-376)/3);
+            for(int i=0;i<3;i++)Place(tabs[Client.All[i]],207+step*i,9,step-4,42);
+            Place(notifications,w-148,11,132,38);
+            Place(status,33,0,w-190,38);
+            Place(release,w-151,3,137,32);
+            Place(heading,18,11,146,40);
+            Place(read,SideWidth-116,15,99,32);
             ArrangeInbox(h);
-            int x=Math.Max(36,(int)(home.Width*96d/DeviceDpi-460)/2);
-            int y=Math.Max(24,(int)(home.Height*96d/DeviceDpi-225)/2);
-            Place(hero,x,y,460,58);Place(hint,x,y+66,465,36);
-            Place(all,x,y+126,236,48);Place(safety,x,y+196,460,30);
         }
         LocationChanged+=(_,_)=>Fit(Client.All[0]);
         Resize+=(_,_)=>{Arrange();LayoutContent();Fit(Client.All[0]);};
@@ -115,10 +115,11 @@ internal sealed partial class Shell:Form
     }
     void Arrange(){
         if(WindowState==FormWindowState.Minimized)return;
-        int w=ClientSize.Width,h=ClientSize.Height,sw=side.Visible?S(294):0;
-        nav.SetBounds(0,0,w,S(56));bottom.SetBounds(0,h-S(38),w,S(38));
-        side.SetBounds(w-sw,S(56),sw,h-S(95));
-        stage.SetBounds(0,S(56),w-sw-(sw>0?1:0),h-S(95));
+        int w=ClientSize.Width,h=ClientSize.Height,sw=side.Visible?S(SideWidth):0;
+        nav.SetBounds(0,0,w,S(60));bottom.SetBounds(0,h-S(38),w,S(38));
+        int top=S(60)+1, height=h-S(38)-top-1;
+        side.SetBounds(w-sw,top,sw,height);
+        stage.SetBounds(0,top,w-sw-(sw>0?1:0),height);
     }
     internal nint Slot(Client app)=>slots[app].Handle;
     internal string StatusText=>status.Text;
@@ -137,7 +138,9 @@ internal sealed partial class Shell:Form
             Fit(app);Docks[app].FocusClient();
 
         }
-        status.Text=app==null?"工作台  /  已接入 "+Docks.Count+" 个窗口":app.Name+"  /  原生窗口     ·     已接入 "+Docks.Count+" 个窗口";
+        status.Text=(app?.Name??"工作台")+"    ·    已接入 "+Docks.Count+" 个窗口";
+        bottom.Invalidate();
+        foreach(var launcher in launchers)launcher.Invalidate();
         DrawFeed();
     }
     internal bool Attach(Client app,nint win){

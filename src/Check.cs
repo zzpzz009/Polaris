@@ -92,7 +92,10 @@ internal static class Check
             shell.Show();Pump();
             try{
                 if(mode=="--smoke"){
-                    using var bmp=new Bitmap(shell.ClientSize.Width,shell.ClientSize.Height);
+                    var product=FileVersionInfo.GetVersionInfo(Application.ExecutablePath).ProductVersion;
+                    Require("v"+product==Shell.VersionLabel && shell.Text.Contains(Shell.VersionLabel),"desktop version mismatch");
+                    output.WriteLine($"Polaris {Shell.VersionLabel} version PASS");
+                    using var bmp=new Bitmap(shell.Width,shell.Height);
                     shell.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));
                     bmp.Save(Path.Combine(dir,"home.png"));
                 }
@@ -165,9 +168,37 @@ internal static class Check
                     string persisted=File.ReadAllText(Path.Combine(inbox,"history.json"));
                     Require(!persisted.Contains("private words") && !persisted.Contains("confidential"),"private content leaked");
                     Require(shell.Feed.Items.Single(n=>n.Client.Id=="antigravity").Project=="Project-Y","workspace label");
+                    static IEnumerable<Button> Buttons(Control parent){
+                        foreach(Control c in parent.Controls){
+                            if(c is Button b)yield return b;
+                            else foreach(var child in Buttons(c))yield return child;
+                        }
+                    }
+                    Buttons(shell).Single(b=>b.Text=="Polaris").PerformClick();Pump();
+                    Require(targets.Values.All(h=>!Windows.IsWindowVisible(h)),"home leaves a native client visible");
                     using var snapshot=new Bitmap(shell.Width,shell.Height);
                     shell.DrawToBitmap(snapshot,new Rectangle(Point.Empty,snapshot.Size));
                     snapshot.Save(Path.Combine(dir,"notifications.png"));
+                    var normal=shell.Size;
+                    shell.Size=shell.MinimumSize;Pump();
+                    using var compact=new Bitmap(shell.Width,shell.Height);
+                    shell.DrawToBitmap(compact,new Rectangle(Point.Empty,compact.Size));
+                    compact.Save(Path.Combine(dir,"compact.png"));
+                    shell.Size=normal;Pump();
+                    Buttons(shell).Single(b=>b.AccessibleName=="打开 Codex").PerformClick();Pump();
+                    Require(Windows.IsWindowVisible(targets[Client.All[0]]),"home launcher");
+                    var toggle=Buttons(shell).Single(b=>b.Text.StartsWith("通知中心"));
+                    int originalWidth=shell.ClientSize.Width;
+                    toggle.PerformClick();Pump();
+                    GetWindowRect(shell.Slot(Client.All[0]),out var full);
+                    GetWindowRect(targets[Client.All[0]],out var expanded);
+                    // GetWindowRect writes the right and bottom edges into Width and Height.
+                    Require(full.Width-full.X==originalWidth && full==expanded,"closing sidebar does not expand Codex");
+                    toggle.PerformClick();Pump();
+                    GetWindowRect(shell.Slot(Client.All[0]),out var narrowed);
+                    GetWindowRect(targets[Client.All[0]],out var fitted);
+                    Require(narrowed.Width<full.Width && fitted==narrowed,"reopening sidebar breaks fit");
+                    output.WriteLine("Home, client launcher, compact layout and sidebar fit PASS");
                 }
                 shell.OpenNote(selected);Pump();
                 Require(!selected.Unread && shell.Feed.Items.Count(n=>n.Unread)==3 && Windows.IsWindowVisible(targets[Client.All[0]]),"notification navigation");

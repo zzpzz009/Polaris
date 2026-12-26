@@ -6,29 +6,30 @@ namespace Workspace;
 internal sealed partial class Shell
 {
     readonly ToolTip tips=new();
-    readonly Button[] filters=new Button[3];
+    readonly FluentButton[] filters=new FluentButton[3];
     readonly Dictionary<Client,State> sources=[];
     static readonly string[] modes=["全部提醒","仅重要","静音"];
     static readonly Color Amber=Color.FromArgb(153,76,15), Red=Color.FromArgb(176,51,59);
-    Button settings=null!,sound=null!,markAll=null!;
+    FluentButton settings=null!,sound=null!,markAll=null!;
     Note? pendingNote,balloonTarget;
     int filter,mode;
     string warning="";
     string ModePath=>Path.Combine(Program.Home,"reminders.txt");
 
-    void SetUpInbox(Label heading,Button read){
+    void SetUpInbox(Label heading,FluentButton read){
         if(!test){
             try{mode=Math.Max(0,Array.IndexOf(modes,File.ReadAllText(ModePath)));}
             catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
         }
         markAll=read;
-        settings=ActionButton("通知设置",Paper,Teal,Configure,9);
-        sound=ActionButton(modes[mode],Paper,Muted,()=>SetMode((mode+1)%3),9);
+        settings=ActionButton("通知设置",Color.White,Ink,Configure,"\uE713",true);
+        sound=ActionButton(modes[mode],Color.White,Ink,()=>SetMode((mode+1)%3),"\uEA8F",true);
+        if(mode==2)sound.Symbol="\uE74F";
         tips.SetToolTip(sound,"切换桌面弹窗模式。静音时仍会记录通知。");
         side.Controls.AddRange([heading,read,rows,settings,sound]);
         for(int i=0;i<filters.Length;i++){
             int index=i;
-            var button=ActionButton("",Paper,Muted,()=>{filter=index;DrawFeed();},9);
+            var button=ActionButton("",Paper,Muted,()=>{filter=index;DrawFeed();});
             filters[i]=button;
             side.Controls.Add(button);
         }
@@ -36,10 +37,11 @@ internal sealed partial class Shell
     }
 
     void ArrangeInbox(int height){
-        for(int i=0;i<filters.Length;i++)Place(filters[i],14+i*90,62,86,32);
-        Place(rows,12,105,279,Math.Max(80,height-263));
-        Place(settings,14,height-147,162,36);
-        Place(sound,182,height-147,98,36);
+        int step=(SideWidth-30)/3;
+        for(int i=0;i<filters.Length;i++)Place(filters[i],17+i*step,59,step-4,32);
+        Place(rows,15,104,SideWidth-15,Math.Max(80,height-267));
+        Place(settings,15,height-153,158,38);
+        Place(sound,181,height-153,SideWidth-196,38);
     }
 
     void SetMode(int value){
@@ -49,6 +51,7 @@ internal sealed partial class Shell
         }
         mode=value;
         sound.Text=modes[mode];
+        sound.Symbol=mode==2?"\uE74F":"\uEA8F";
         status.Text=mode switch{1=>"仅弹出授权、输入、异常与客户端关注提醒。",2=>"已暂停桌面弹窗，通知仍保存在工作台。",_=>"已开启全部桌面提醒。"};
     }
 
@@ -132,26 +135,32 @@ internal sealed partial class Shell
         int important=unread.Count(n=>n.Priority>0);
         string count=unread.Count>0?"  "+unread.Count:"";
         notifications.Text="通知中心"+count;
-        notifications.BackColor=side.Visible?Teal:important>0?Amber:Ink;
-        tray.Text=$"AI Workspace · 未读 {unread.Count} · 重要 {important}";
+        notifications.BackColor=side.Visible?Tint:Paper;
+        int unreadCount=unread.Count;
+        notifications.Content=(g,b)=>Tab(g,b,null,unreadCount);
+        notifications.Invalidate();
+        tray.Text=$"Polaris {VersionLabel} · 未读 {unread.Count} · 重要 {important}";
         markAll.Enabled=unread.Count>0;
         var labels=new[]{"全部","未读 "+unread.Count,"重要 "+important};
         for(int i=0;i<3;i++){
             filters[i].Text=labels[i];
-            filters[i].BackColor=i==filter?Teal:Paper;
+            filters[i].BackColor=i==filter?Accent:Paper;
             filters[i].ForeColor=i==filter?Color.White:Muted;
         }
         foreach(var (a,b) in tabs){
             var total=unread.Count(n=>n.Client==a);
             b.Text=(Docks.ContainsKey(a)?"●  ":"")+a.Name+(total==0?"":"  "+total);
-            b.BackColor=a==active?Color.White:Ink;
-            b.ForeColor=a==active?a.Color:Color.White;
+            b.BackColor=a==active?Color.White:Paper;
+            b.Border=a==active?Line:null;
+            b.Content=(g,button)=>Tab(g,button,a,total);
+            b.Invalidate();
         }
         rows.SuspendLayout();
+        rows.BackColor=Paper;
         while(rows.Controls.Count>0)rows.Controls[0].Dispose();
         if(Feed.Warning!=""){
             var error=LabelOf(Feed.Warning,9,Red);
-            error.Size=new Size(S(246),S(42));rows.Controls.Add(error);
+            error.Size=new Size(S(286),S(42));rows.Controls.Add(error);
         }
         var visible=Feed.Items.Where(n=>filter==0 || n.Unread && (filter==1 || n.Priority>0))
             .OrderByDescending(n=>n.Unread).ThenByDescending(n=>n.Unread?n.Priority:0)
@@ -163,40 +172,47 @@ internal sealed partial class Shell
                 _=>"还没有接入通知\n\n点击下方「通知设置」，\n选择要接收提醒的客户端。"
             };
             var blank=LabelOf(message,10,Muted);
-            blank.Size=new Size(S(250),S(135));blank.Padding=new Padding(S(8));rows.Controls.Add(blank);
+            blank.Size=new Size(S(SideWidth-36),S(94));
+            blank.TextAlign=ContentAlignment.TopCenter;
+            var bell=LabelOf("\uEA8F",10,Accent);
+            bell.Font=BigSymbols;
+            bell.TextAlign=ContentAlignment.MiddleCenter;
+            bell.Size=new Size(blank.Width,S(55));
+            bell.Margin=new Padding(0,S(60),0,0);
+            rows.Controls.AddRange([bell,blank]);
         }
         foreach(var note in visible){
             string when=note.Time.ToString(note.Time.Date==DateTime.Today?"HH:mm:ss":"MM/dd HH:mm");
             Color source=note.Client.Color;
-            Color tint=note.Client.Id switch{
-                "codex"=>Color.FromArgb(234,243,255),"claude"=>Color.FromArgb(255,241,230),
-                _=>Color.FromArgb(243,239,255)};
-            var b=ActionButton("",note.Unread?tint:Color.White,Ink,()=>OpenNote(note),10);
+            var b=ActionButton("",note.Unread?Mix(Color.White,source,5):Color.White,Ink,()=>OpenNote(note),border:true);
+            b.Radius=10;
+            b.Border=note.Unread?Mix(Color.White,source,32):Line;
             b.AccessibleName=$"{note.Client.Name} · {note.DisplayName} · {note.Title} · {when}";
-            const TextFormatFlags wrap=TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl;
-            int titleHeight=Math.Clamp(TextRenderer.MeasureText(note.DisplayName,b.Font,new Size(S(222),int.MaxValue),wrap).Height,S(22),S(82));
-            b.Size=new Size(S(246),S(61)+titleHeight);
-            b.Margin=new Padding(S(2),0,S(2),S(7));
-            b.Paint+=(_,e)=>{
-                var g=e.Graphics;
-                var accent=note.Kind=="error"?Red:note.Priority>0?Amber:Teal;
-                using var bar=new SolidBrush(source);
-                g.FillRectangle(bar,0,S(4),S(4),b.Height-S(8));
-                if(note.Unread)g.FillEllipse(bar,S(14),S(14),S(7),S(7));
-                void Line(string text,int x,int y,int w,Color color,Font font,bool right=false){
-                    var flags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|
-                        TextFormatFlags.VerticalCenter|(right?TextFormatFlags.Right:TextFormatFlags.Left);
-                    TextRenderer.DrawText(g,text,font,new Rectangle(S(x),S(y),S(w),S(21)),color,flags);
+            const int width=SideWidth-36;
+            var titleFont=note.Unread?Strong:Body;
+            int titleHeight=Math.Clamp(TextRenderer.MeasureText(note.DisplayName,titleFont,new Size(S(width-28),int.MaxValue),Wrap).Height,S(21),S(85));
+            b.Size=new Size(S(width),S(80)+titleHeight);
+            b.Margin=new Padding(0,0,0,S(9));
+            b.Content=(g,card)=>{
+                int w=card.Width;
+                Mark(g,note.Client,S(14),S(12),S(18));
+                Write(g,note.Client.Name,ClientFont,source,new Rectangle(S(40),S(9),S(117),S(23)));
+                int end=w-S(note.Unread?30:14);
+                Write(g,when,Caption,Muted,new Rectangle(end-S(94),S(9),S(94),S(23)),TextFormatFlags.Right);
+                if(note.Unread){
+                    using var dot=new SolidBrush(source);
+                    g.FillEllipse(dot,w-S(21),S(17),S(7),S(7));
                 }
-                Line(note.Client.Name,note.Unread?25:12,7,111,source,Font);
-                Line(when,130,7,104,Muted,Font,true);
-                TextRenderer.DrawText(g,note.DisplayName,b.Font,new Rectangle(S(12),S(31),S(222),titleHeight),Ink,
-                    wrap|TextFormatFlags.EndEllipsis);
-                int labelY=34+(int)Math.Round(titleHeight*96d/DeviceDpi);
-                Line(note.Title,12,labelY,93,note.Unread?accent:Muted,Font);
-                Line(note.Detail,105,labelY,129,Muted,Font,true);
+                TextRenderer.DrawText(g,note.DisplayName,titleFont,new Rectangle(S(11),S(38),S(width-28),titleHeight),Ink,
+                    Wrap|TextFormatFlags.EndEllipsis);
+                int y=card.Height-S(32);
+                var color=note.Kind=="error"?Red:note.Priority>0?Amber:Color.FromArgb(21,113,83);
+                var symbol=note.Kind switch{"permission"=>"\uE72E","error"=>"\uE783","done"=>"\uE73E",_=>"\uEA8F"};
+                Write(g,symbol,Symbols,color,new Rectangle(S(14),y,S(19),S(22)));
+                Write(g,note.Title,Caption,color,new Rectangle(S(36),y,S(106),S(22)));
+                Write(g,note.Detail,Caption,Muted,new Rectangle(S(143),y,w-S(157),S(22)),TextFormatFlags.Right);
             };
-            tips.SetToolTip(b,b.AccessibleName+"\n"+(note.Project==""?"":note.Project+" · ")+"点击切换到该客户端");
+            tips.SetToolTip(b,b.AccessibleName+"\n"+(note.Detail==""?"":note.Detail+" · ")+"点击切换到该客户端");
             rows.Controls.Add(b);
         }
         rows.ResumeLayout();
@@ -248,7 +264,7 @@ internal sealed partial class Shell
             catch(Exception e){status.Text=e.Message;}
         });
         menu.Closed+=(_,_)=>BeginInvoke(()=>menu.Dispose());
-        menu.Show(Cursor.Position);
+        menu.Show(settings,new Point(0,0),ToolStripDropDownDirection.AboveRight);
     }
 
     void ChangeSources(Client[] apps,bool undo){
