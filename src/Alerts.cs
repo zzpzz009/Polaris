@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -81,7 +80,6 @@ internal static class Alerts
                 _ => null
             };
             if (kind is null) return null;
-            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(app + "|" + id));
             var cwd = Get("cwd");
             if (google && root.TryGetProperty("workspacePaths", out var paths) &&
                 paths.ValueKind == JsonValueKind.Array && paths.GetArrayLength() > 0 &&
@@ -90,7 +88,7 @@ internal static class Alerts
             if (project.Length > 80 || project is "." or ".." || project.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 project.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
                 project = "";
-            return (app, kind, Convert.ToHexStringLower(hash.AsSpan(0, 8)), project);
+            return (app, kind, ConversationTitles.Key(app,id), project);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
         {
@@ -142,7 +140,8 @@ internal static class Alerts
             Windows 本机通知示例
             导出不会自动启用通知。请先固定本程序位置，备份目标文件，检查每条命令。仅使用可信的本机程序，
             Hook 以当前用户权限运行，可能收到完整输入。程序只在本机保存应用、类别、工作目录末级名称和会话短摘要，
-            不保存消息原文、不读取会话文件、不联网、不作授权决定。超过 1048576 个 UTF-16 代码单元的事件会忽略。
+            从本机会话索引和元数据匹配标题，在通知列表和弹窗中显示。工作台不向通知历史写入标题或消息正文，
+            不联网、不作授权决定。超过 1048576 个 UTF-16 代码单元的事件会忽略。
             只选需要的客户端，按下列方式手工合并，保留已有设置和其他处理器，避免在多个层级重复注册。
             以下 ~ 表示当前用户主目录。重启客户端或新建本地会话后检查。全局设置也可能影响同机 CLI。
 

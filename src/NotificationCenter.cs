@@ -52,11 +52,36 @@ internal sealed partial class Shell
         status.Text=mode switch{1=>"仅弹出授权、输入、异常与客户端关注提醒。",2=>"已暂停桌面弹窗，通知仍保存在工作台。",_=>"已开启全部桌面提醒。"};
     }
 
-    void PollInbox(){
+    readonly ConversationTitles titles=new();
+    bool resolving;
+    long nextLookup;
+    async void PollInbox(){
+        if(resolving)return;
         var old=Feed.Items.ToHashSet(ReferenceEqualityComparer.Instance);
         Feed.Read();
         var added=Feed.Items.Where(n=>!old.Contains(n)).ToArray();
+        if(balloonTarget is Note target)
+            balloonTarget=Feed.Items.Find(n=>n.Client==target.Client && n.Key==target.Key);
+        bool renamed=false;
+        if(!test && (added.Length>0 || Environment.TickCount64>=nextLookup)){
+            var keys=Feed.Items.Where(n=>n.Key!="").Select(n=>(n.Client.Id,n.Key)).ToArray();
+            if(keys.Length>0){
+                resolving=true;
+                try{
+                    var names=await Task.Run(()=>titles.Lookup(keys));
+                    if(IsDisposed || Disposing)return;
+                    foreach(var n in Feed.Items){
+                        if(names.TryGetValue((n.Client.Id,n.Key),out var title) && title!=n.Conversation){
+                            n.Conversation=title;
+                            renamed=true;
+                        }
+                    }
+                }finally{resolving=false;}
+            }
+            nextLookup=Environment.TickCount64+(added.Length>0?6000:45000);
+        }
         if(added.Length>0)Notify(added);
+        else if(renamed)DrawFeed();
         if(warning!=Feed.Warning){
             warning=Feed.Warning;
             status.Text=warning==""?"通知存储已恢复":warning;
@@ -65,7 +90,7 @@ internal sealed partial class Shell
     }
 
     internal static Note[] ToAlert(IEnumerable<Note> batch,int mode)=>
-        batch.Where(n=>n.Unread && mode!=2 && (mode==0 || n.Priority>0))
+        batch.Where(n=>n.Unread && n.Popup && mode!=2 && (mode==0 || n.Priority>0))
              .OrderByDescending(n=>n.Priority).ThenByDescending(n=>n.Time).ToArray();
 
     void Notify(Note[] batch){
@@ -74,8 +99,8 @@ internal sealed partial class Shell
         if(show.Length==0 || test)return;
         var lead=show[0];
         balloonTarget=show.Length==1?lead:null;
-        string title=show.Length==1?lead.Client.Name:$"{show.Length} 条新通知";
-        string text=show.Length==1?lead.Title:$"{lead.Client.Name} · {lead.Title}，另有 {show.Length-1} 条";
+        string title=$"{lead.Client.Name} · {lead.Title}";
+        string text=lead.DisplayName+(show.Length==1?"":$"\n另有 {show.Length-1} 条提醒");
         tray.ShowBalloonTip(4500,title,text,lead.Priority>0?ToolTipIcon.Warning:ToolTipIcon.Info);
     }
 
@@ -129,30 +154,33 @@ internal sealed partial class Shell
         }
         foreach(var note in visible){
             string when=note.Time.ToString(note.Time.Date==DateTime.Today?"HH:mm":"MM/dd HH:mm");
-            string project=note.Project;
-            string id=note.Key.Length>0?" #"+note.Key[..Math.Min(6,note.Key.Length)]:"";
-            var b=ActionButton("",note.Unread?Paper:Color.White,Muted,()=>OpenNote(note),9);
-            b.AccessibleName=$"{note.Client.Name} {note.Title} {project}{when}{id}";
-            b.Size=new Size(S(246),S(76));
-            b.Margin=new Padding(S(2),0,S(2),S(5));
+            Color source=note.Client.Color;
+            Color tint=note.Client.Id switch{
+                "codex"=>Color.FromArgb(234,243,255),"claude"=>Color.FromArgb(255,241,230),
+                _=>Color.FromArgb(243,239,255)};
+            var b=ActionButton("",note.Unread?tint:Color.White,Ink,()=>OpenNote(note),10);
+            b.AccessibleName=$"{note.Client.Name} · {note.DisplayName} · {note.Title} · {when}";
+            b.Size=new Size(S(246),S(101));
+            b.Margin=new Padding(S(2),0,S(2),S(7));
             b.Paint+=(_,e)=>{
                 var g=e.Graphics;
                 var accent=note.Kind=="error"?Red:note.Priority>0?Amber:Teal;
-                if(note.Unread){
-                    using var bar=new SolidBrush(accent);
-                    g.FillRectangle(bar,0,S(8),S(3),b.Height-S(16));
-                }
+                using var bar=new SolidBrush(source);
+                g.FillRectangle(bar,0,S(4),S(4),b.Height-S(8));
+                if(note.Unread)g.FillEllipse(bar,S(14),S(14),S(7),S(7));
                 void Line(string text,int x,int y,int w,Color color,Font font,bool right=false){
                     var flags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|
                         TextFormatFlags.VerticalCenter|(right?TextFormatFlags.Right:TextFormatFlags.Left);
                     TextRenderer.DrawText(g,text,font,new Rectangle(S(x),S(y),S(w),S(21)),color,flags);
                 }
-                Line(note.Client.Name,10,6,118,note.Unread?note.Client.Color:Muted,b.Font);
-                Line(when,125,6,110,Muted,Font,true);
-                Line(note.Title,10,27,222,note.Unread?accent:Ink,b.Font);
-                Line(project+id,10,48,224,Muted,Font);
+                Line(note.Client.Name,note.Unread?25:12,7,111,source,Font);
+                Line(when,130,7,104,Muted,Font,true);
+                TextRenderer.DrawText(g,note.DisplayName,b.Font,new Rectangle(S(12),S(31),S(222),S(40)),Ink,
+                    TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.TextBoxControl);
+                Line(note.Title,12,74,103,note.Unread?accent:Muted,Font);
+                if(note.Conversation!="")Line(note.Project,116,74,118,Muted,Font,true);
             };
-            tips.SetToolTip(b,b.AccessibleName+"\n点击切换到该客户端");
+            tips.SetToolTip(b,b.AccessibleName+"\n"+(note.Project==""?"":note.Project+" · ")+"点击切换到该客户端");
             rows.Controls.Add(b);
         }
         rows.ResumeLayout();
@@ -210,7 +238,7 @@ internal sealed partial class Shell
     void ChangeSources(Client[] apps,bool undo){
         string paths=string.Join("\n",apps.Select(app=>app.Name+"   "+Integration.Target(app)));
         string msg=undo?"撤销本次接入并恢复配置备份？如配置已变化则停止恢复。":
-            "追加本机通知命令并保存 .AIWorkspace.bak 备份？\n\n原有处理器保留，JSON 格式会重排。同机命令行也可能触发通知。本机记录应用、事件类别、时间、工作目录末级名称和会话短摘要，不代为授权。移动程序前请先撤销。";
+            "追加本机通知命令并保存 .AIWorkspace.bak 备份？\n\n原有处理器保留，JSON 格式会重排。同机命令行也可能触发通知。本机记录应用、事件类别、时间、工作目录末级名称和会话短摘要，从本机索引匹配对话名并在通知和弹窗中显示，不代为授权。移动程序前请先撤销。";
         if(MessageBox.Show(this,msg+"\n\n"+paths+"\n\n"+Application.ExecutablePath,"通知接入",
             MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
         List<string> results=[];

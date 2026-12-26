@@ -7,7 +7,11 @@ namespace Workspace;
 internal sealed record Note(Client Client,string Kind,string Key,DateTime Time)
 {
     internal bool Unread=true;
-    internal string Project { get; init; }="";
+    internal string Project { get; set; }="";
+    internal string Conversation="";
+    internal bool Popup=true;
+    internal string DisplayName=>Conversation!=""?Conversation:
+        Key==""?Client.Name:(Project==""?"未命名对话":Project)+" #"+Key[..Math.Min(6,Key.Length)];
     internal int Priority=>Kind switch{
         "permission" or "input"=>2,"error" or "attention"=>1,_=>0};
     internal string Title=>Kind switch{
@@ -48,18 +52,18 @@ internal sealed class Feed
     // True means consumed (including duplicates). Leave overflow on disk until space opens.
     bool Accept(Note note,out bool added){
         added=false;
-        var session=Items.Where(n=>n.Client==note.Client && n.Key==note.Key);
-        if(note.Kind is "done" or "error"){
-            foreach(var n in session.Where(n=>n.Unread && n.Priority==2 && n.Time<=note.Time)){
-                n.Unread=false;
-                dirty=true;
+        var previous=Items.Find(n=>n.Client==note.Client && n.Key==note.Key);
+        if(previous!=null){
+            if(previous.Time>note.Time || (previous.Time==note.Time && (previous.Kind is "done" or "error") && note.Priority==2))return true;
+            if(previous.Kind==note.Kind && (note.Time-previous.Time).TotalSeconds<4)return true;
+            note.Conversation=previous.Conversation;
+            if(note.Project=="")note.Project=previous.Project;
+            if(note.Kind=="done"){
+                note.Popup=false;
+                if(previous.Kind=="done")note.Unread=previous.Unread;
             }
+            Items.Remove(previous);
         }
-        if(session.Any(n=>n.Unread && n.Kind==note.Kind &&
-            Math.Abs((n.Time-note.Time).TotalSeconds)<4 &&
-            !session.Any(step=>step.Kind!=note.Kind && step.Time>n.Time && step.Time<=note.Time)))return true;
-        if(note.Priority==2 && session.Any(n=>n.Kind is "done" or "error" && n.Time>=note.Time))
-            note.Unread=false;
         if(Items.Count==Limit){
             int i=Items.FindLastIndex(n=>!n.Unread);
             if(i<0){full=true;return false;}
@@ -160,9 +164,10 @@ internal sealed class Feed
                     n.Unread=row.Unread;
                     notes.Add(n);
                 }
-                Items.AddRange(notes.OrderByDescending(n=>n.Time));
+                // Older histories kept each event. Only the newest state belongs on the card.
+                Items.AddRange(notes.OrderByDescending(n=>n.Time).DistinctBy(n=>(n.Client.Id,n.Key)));
                 foreach(var id in data.Seen)seen.Enqueue(id);
-                dirty=path!=state;
+                dirty=path!=state || Items.Count!=notes.Count;
                 if(!dirty){
                     try{dirty=!bytes.SequenceEqual(ReadBytes(state+".bak",256*1024));}
                     catch(Exception e) when(IsIO(e) || e is InvalidDataException){dirty=true;}

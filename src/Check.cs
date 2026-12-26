@@ -153,6 +153,9 @@ internal static class Check
                         File.WriteAllText(Path.Combine(inbox,Guid.NewGuid()+".evt"),line);
                 }
                 Require(shell.Feed.Read()==4 && shell.Feed.Items.All(n=>n.Unread),"alert/dedup");
+                foreach(var n in shell.Feed.Items)n.Conversation=n.Client.Id switch{
+                    "claude"=>"设计说明与图纸目录核对","antigravity"=>"AI Innovation Presentation Planning",
+                    _=>n.Kind=="permission"?"更新桌面工作台的通知设置":"整理项目文件"};
                 shell.DrawFeed();
                 var selected=shell.Feed.Items.Single(n=>n.Kind=="permission");
                 Require(Shell.ToAlert(shell.Feed.Items,0).First()==selected,"batch priority");
@@ -182,7 +185,9 @@ internal static class Check
                 Require(turns.Add(Client.All[0],"permission","turns",t) &&
                     turns.Add(Client.All[0],"done","turns",t.AddSeconds(1)) &&
                     turns.Add(Client.All[0],"permission","turns",t.AddSeconds(2)) &&
-                    turns.Items[0].Unread && !turns.Items[^1].Unread,"second permission across turns");
+                    turns.Items.Count==1 && turns.Items[0].Unread && Shell.ToAlert(turns.Items,0).Length==1,"second permission across turns");
+                turns.Add(Client.All[0],"done","turns",t.AddMinutes(2));
+                Require(turns.Items.Count==1 && Shell.ToAlert(turns.Items,0).Length==0,"repeat completion must stay silent");
                 output.WriteLine("second permission across turns survives debounce PASS");
                 pass=true;
             }finally{
