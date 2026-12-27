@@ -15,7 +15,7 @@ internal sealed partial class ClaudeClient
     internal override void ClassifyCompletions(ConversationTitles paths,IEnumerable<Note> notes){
         var pending=notes.Where(n=>n.Key.Length==16).ToLookup(n=>n.Key);
         var wanted=pending.Select(g=>g.Key).ToHashSet();
-        if(wanted.Count==0 || !ReadSessions(paths,true,(id,host,_,_,_)=>{
+        if(wanted.Count==0 || !ReadSessions(paths,false,(id,host,_,_,_)=>{
             wanted.Remove(ConversationTitles.Key(Id,id));
             wanted.Remove(ConversationTitles.Key(Id,host));
         }) || wanted.Count==0)return;
@@ -23,7 +23,9 @@ internal sealed partial class ClaudeClient
         var options=new EnumerationOptions{AttributesToSkip=FileAttributes.ReparsePoint,IgnoreInaccessible=true};
         try{
             if(!projects.Exists || projects.Attributes.HasFlag(FileAttributes.ReparsePoint))return;
+            var indexed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var dir in projects.EnumerateDirectories("*",options)){
+                indexed.Add(dir.Name);
                 foreach(var file in dir.EnumerateFiles("*.jsonl",options)){
                     var id=Path.GetFileNameWithoutExtension(file.Name);
                     if(!Guid.TryParseExact(id,"D",out _))continue;
@@ -32,6 +34,16 @@ internal sealed partial class ClaudeClient
                     if(IsSdkSession(file,id))
                         foreach(var note in pending[key])note.Background=true;
                     if(wanted.Count==0)return;
+                }
+            }
+            // Non-persistent jobs can leave a project directory but no transcript.
+            // Only classify unmatched completions from a known temporary workspace.
+            foreach(var key in wanted){
+                foreach(var note in pending[key]){
+                    if(note.Project.Length==0)continue;
+                    var path=Path.Combine(Path.GetTempPath(),note.Project);
+                    var slug=System.Text.RegularExpressions.Regex.Replace(path,"[^a-zA-Z0-9]","-");
+                    if(indexed.Contains(slug))note.Background=true;
                 }
             }
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
@@ -155,6 +167,7 @@ internal sealed partial class ClaudeClient
                         using var stream=file.Open(FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
                         using var doc=JsonDocument.Parse(stream);
                         var obj=doc.RootElement;
+                        if(!desktop && Field(obj,"kind") is string kind && kind!="interactive")continue;
                         string id=Field(obj,desktop?"cliSessionId":"sessionId")??"";
                         long frame=0,done=desktop?CompletedAt(obj,id,out frame):0;
                         row=(file.LastWriteTimeUtc,id,Field(obj,desktop?"sessionId":"hostSessionId")??"",
