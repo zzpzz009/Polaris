@@ -12,6 +12,7 @@ internal sealed partial class Shell
         try{
             using var shell=new Shell(Path.Combine(dir,"inbox"),true);
             shell.Show();
+            Pump(); // Shown selects the home tab. Open the board only after that handler runs.
             shell.ShowHub();
             var board=shell.board!;
             void Pump(){
@@ -25,7 +26,18 @@ internal sealed partial class Shell
                 }
             }
             static void Assert(bool ok,string reason){if(!ok)throw new InvalidOperationException(reason);}
+            void CheckInsets(){
+                var frame=(C.Border)shell.hubHost!.Child;
+                frame.UpdateLayout();
+                var offset=board.TranslatePoint(new W.Point(0,0),frame);
+                double right=frame.ActualWidth-board.ActualWidth-offset.X;
+                log.WriteLine($"window {shell.ClientSize.Width} slot {shell.stage.Width} host {shell.hubHost.Width} page {frame.ActualWidth:F0} content {board.ActualWidth:F0} gutters {offset.X:F1}/{right:F1}");
+                Assert(shell.hubHost.Visible && shell.hubHost.Width==shell.stage.Width &&
+                    Math.Abs(shell.S((int)Math.Round(frame.ActualWidth))-shell.hubHost.Width)<=2,"embedded viewport");
+                Assert(offset.X>=13 && Math.Abs(offset.X-right)<=1.5 && board.ActualWidth<=1665,"page insets");
+            }
             Pump();
+            CheckInsets();
             if(live){
                 var load=shell.LoadHub();
                 while(!load.IsCompleted)Pump();
@@ -52,13 +64,14 @@ internal sealed partial class Shell
                 shell.hubData=fixture;
                 var sent=new List<(int? Choice,string Text)>();
                 board=new HubBoard(()=>{},(_,option,text)=>{sent.Add((option,text));return Task.FromResult("accepted");});
-                shell.hubHost!.Child=board;
+                shell.hubHost!.Child=board.Frame();
                 board.Update(fixture,true,"隔离演示");Pump();
                 C.Button Submit()=>Find<C.Button>(board).Single(b=>b.Content is C.TextBlock t && t.Text=="提交答复");
                 void Click(C.Button b)=>b.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
                 Assert(!Submit().IsEnabled,"initial choice");
-                var render=new W.Media.Imaging.RenderTargetBitmap((int)board.ActualWidth,(int)board.ActualHeight,96,96,W.Media.PixelFormats.Pbgra32);
-                render.Render(board);
+                var frame=(C.Border)shell.hubHost.Child;
+                var render=new W.Media.Imaging.RenderTargetBitmap((int)frame.ActualWidth,(int)frame.ActualHeight,96,96,W.Media.PixelFormats.Pbgra32);
+                render.Render(frame);
                 var png=new W.Media.Imaging.PngBitmapEncoder();png.Frames.Add(W.Media.Imaging.BitmapFrame.Create(render));
                 using(var file=File.Create(Path.Combine(dir,"board.png")))png.Save(file);
                 Find<C.RadioButton>(board).First().IsChecked=true;
@@ -75,7 +88,10 @@ internal sealed partial class Shell
                 Assert(!Find<C.RadioButton>(board).Any(),"answered elsewhere");
                 log.WriteLine("choice / text / offline / remote answer PASS");
             }
-            shell.Size=shell.MinimumSize;Pump();
+            if(!live){
+                shell.ClientSize=new Size(shell.S(1871),shell.S(890));Pump();CheckInsets();
+            }
+            shell.Size=shell.MinimumSize;Pump();CheckInsets();
             Assert(board.ActualWidth>0 && board.ActualHeight>0,"layout");
             shell.SelectTab(null);Pump();Assert(!shell.hubHost!.Visible,"leave board");
             shell.Close();log.WriteLine("PASS");return 0;

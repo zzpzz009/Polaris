@@ -67,16 +67,27 @@ internal sealed class HubBoard:C.Grid
     long focusCard;
     readonly Func<HubCard,int?,string,Task<string>> answer;
     readonly Dictionary<long,(int? Choice,string Draft)> drafts=[];
+    // ElementHost sizes its direct child to the whole slot. Keep the page insets inside it.
+    internal C.Border Frame(){
+        var frame=new C.Border{Child=this,Background=Background,UseLayoutRounding=true};
+        frame.SizeChanged+=(_,e)=>{
+            double gutter=Math.Clamp(e.NewSize.Width*.024,14,40);
+            frame.Padding=new W.Thickness(gutter,10,gutter,18);
+        };
+        return frame;
+    }
     internal HubBoard(Action refresh,Func<HubCard,int?,string,Task<string>> answer){
         this.answer=answer;
         W.Documents.TextElement.SetFontFamily(this,new M.FontFamily("Microsoft YaHei UI"));
         UseLayoutRounding=true;
         Background=Paint("F5F7FB");
-        Margin=new W.Thickness(18,10,18,14);
+        MaxWidth=1664;
         foreach(var h in new W.GridLength[]{new(52),new(78),new(14),new(1,Star)})RowDefinitions.Add(new(){Height=h});
         var head=Grid(134,-1,0);
         Add(head,Text("中台进度",23,Ink,true),0);Add(head,sync,1);
-        Add(head,Button(Text("↻  刷新",13,Blue),refresh),2);
+        var refreshButton=Button(Text("↻  刷新",13,Blue),refresh);
+        refreshButton.VerticalAlignment=W.VerticalAlignment.Center;
+        Add(head,refreshButton,2);
         Add(this,head,0);Add(this,Box(metrics,pad:5),0,1);Add(this,split,0,3);
         var column=new C.Grid();
         foreach(var h in new W.GridLength[]{new(50),new(30),new(1,Star),new(32)})column.RowDefinitions.Add(new(){Height=h});

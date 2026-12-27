@@ -40,7 +40,7 @@ internal sealed partial class Shell
     void ArrangeTabs(FluentButton brand,int width){
         const int drag=36,step=147;
         int right=width-3*CaptionWidth-12;
-        int hubWidth=width>=1100?91:62;
+        int hubWidth=width>=1100?104:62;
         int bell=right-207-drag-hubWidth>=tabs.Count*step+132?132:68;
         Place(notifications,right-bell,7,bell,38);
         Place(hubTab,right-bell-hubWidth,7,hubWidth-4,38);

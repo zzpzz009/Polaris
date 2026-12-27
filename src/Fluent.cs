@@ -105,17 +105,19 @@ internal sealed partial class Shell
     void Tab(Graphics g,FluentButton b,Client? app,int count){
         Color accent=app?.Color??Accent;
         int y=(b.Height-S(20))/2;
-        var text=app?.Name??"通知中心";
+        bool hub=b==hubTab;
+        var text=app?.Name??(hub?"中台":"通知中心");
         var font=app==null?Body:ClientFont;
         int extra=count==0?0:S(32);
         int labelWidth=Math.Min(b.Width-S(32)-extra,TextRenderer.MeasureText(g,text,font,Size.Empty,TextFormatFlags.NoPadding).Width+S(2));
-        bool bellOnly=app==null && b.Width<S(100);
-        if(bellOnly)labelWidth=0;
-        int iconSpace=S(bellOnly?20:28);
+        bool iconOnly=app==null && b.Width<S(hub?80:100);
+        if(iconOnly)labelWidth=0;
+        int iconSpace=S(iconOnly?20:28);
         int x=(b.Width-iconSpace-labelWidth-extra)/2;
-        if(app==null)Write(g,"\uEA8F",Symbols,Accent,new Rectangle(x,0,S(20),b.Height));
+        if(hub)DrawHubIcon(g,x,y,S(20));
+        else if(app==null)Write(g,"\uEA8F",Symbols,Accent,new Rectangle(x,0,S(20),b.Height));
         else Mark(g,app,x,y,S(20),Docks.ContainsKey(app));
-        if(!bellOnly)Write(g,text,font,b.ForeColor,new Rectangle(x+iconSpace,0,labelWidth,b.Height));
+        if(!iconOnly)Write(g,text,font,b.ForeColor,new Rectangle(x+iconSpace,0,labelWidth,b.Height));
         if(count>0){
             var badge=new Rectangle(x+iconSpace+S(7)+labelWidth,y,S(25),S(20));
             Box(g,badge,S(10),accent);

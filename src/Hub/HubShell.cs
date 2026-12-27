@@ -13,6 +13,19 @@ internal sealed partial class Shell
     int hubEpoch;
     string hubStatus="正在连接中台…";
 
+    static void DrawHubIcon(Graphics g,int x,int y,int size){
+        var state=g.Save();
+        g.TranslateTransform(x,y);
+        g.ScaleTransform(size/20f,size/20f);
+        using var fill=new System.Drawing.Drawing2D.LinearGradientBrush(new Point(3,0),new Point(16,12),
+            Color.FromArgb(42,185,230),Color.FromArgb(44,91,224));
+        g.FillPolygon(fill,new Point[]{new(10,0),new(20,5),new(10,10),new(0,5)});
+        using var pen=new Pen(Accent,2.2f){LineJoin=System.Drawing.Drawing2D.LineJoin.Round};
+        g.DrawLines(pen,new Point[]{new(1,10),new(10,14),new(19,10)});
+        g.DrawLines(pen,new Point[]{new(1,14),new(10,18),new(19,14)});
+        g.Restore(state);
+    }
+
     void SetupHub(){
         hubTab=ActionButton("中台",Paper,Muted,()=>ShowHub());
         nav.Controls.Add(hubTab);
@@ -21,6 +34,7 @@ internal sealed partial class Shell
     void UpdateHubTab(bool selected){
         var total=hubData.Pending.Count();
         hubTab.Text=total==0?"中台":"中台 "+total;
+        hubTab.Content=(g,b)=>Tab(g,b,null,total);
         hubTab.BackColor=selected?Tint:Paper;
         hubTab.ForeColor=selected?Accent:Ink;
         hubTab.Border=selected?Mix(Color.White,Accent,40):null;
@@ -31,7 +45,7 @@ internal sealed partial class Shell
         side.Visible=false;home.Visible=false;
         if(hubHost==null){
             board=new HubBoard(RefreshHub,AnswerHub);
-            hubHost=new(){Child=board,Dock=DockStyle.Fill};
+            hubHost=new(){Child=board.Frame(),Dock=DockStyle.Fill};
             stage.Controls.Add(hubHost);
         }
         hubHost.Visible=true;hubHost.BringToFront();Arrange();
@@ -95,7 +109,8 @@ internal sealed partial class Shell
             b.Size=new(S(SideWidth-36),S(82));b.Radius=10;
             b.Content=(g,button)=>{
                 int w=button.Width-S(28);
-                Write(g,label+"   ·   "+agent,Caption,Amber,new(S(14),S(6),w,S(20)));
+                DrawHubIcon(g,S(14),S(8),S(16));
+                Write(g,label+"   ·   "+agent,Caption,Amber,new(S(37),S(6),w-S(23),S(20)));
                 Write(g,card.Title,Strong,Ink,new(S(14),S(26),w,S(26)));
                 Write(g,card.Body.ReplaceLineEndings(" "),Caption,Muted,new(S(14),S(52),w,S(22)));
             };
