@@ -81,11 +81,11 @@ internal sealed partial class Shell
         }
     }
 
-    static FluentButton ActionButton(string text,Color bg,Color fg,Action action,string symbol="",bool border=false){
+    static FluentButton ActionButton(string text,Color bg,Color fg,Action? action,string symbol="",bool border=false){
         var b=new FluentButton{Text=text,FlatStyle=FlatStyle.Flat,BackColor=bg,ForeColor=fg,Cursor=Cursors.Hand,
             Font=Body,UseVisualStyleBackColor=false,UseMnemonic=false,Symbol=symbol,Border=border?Line:null};
         b.FlatAppearance.BorderSize=0;
-        b.Click+=(_,_)=>action();
+        if(action!=null)b.Click+=(_,_)=>action();
         return b;
     }
 

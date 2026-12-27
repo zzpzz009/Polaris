@@ -34,6 +34,10 @@ internal sealed class Feed
     internal readonly List<Note> Items=[];
     // Live activity is never saved as a notification or counted as a new alert.
     internal readonly List<Note> Running=[];
+    // Hide the conversation, including future replacements, only for this process.
+    readonly HashSet<(Client,string)> hidden=[];
+    internal void Hide(Note n)=>hidden.Add((n.Client,n.Key));
+    internal bool Visible(Note n)=>!hidden.Contains((n.Client,n.Key));
     internal bool UpdateRunning(Client app,List<RunningChat> chats){
         var existing=Running.Where(n=>n.Client==app).ToDictionary(n=>n.Key);
         bool changed=false;
@@ -61,7 +65,7 @@ internal sealed class Feed
                 (current.Kind is "done" or "reply" or "error" || current.Unread))continue;
             cards[key]=active;
         }
-        return [..cards.Values];
+        return [..cards.Values.Where(Visible)];
     }
 
     internal Feed(string inbox){
@@ -132,19 +136,19 @@ internal sealed class Feed
         Save();
     }
     internal void MarkAllRead(){
-        if(!Items.Any(n=>n.Unread))return;
-        foreach(var n in Items)n.Unread=false;
+        if(!Items.Any(n=>n.Unread && Visible(n)))return;
+        foreach(var n in Items.Where(Visible))n.Unread=false;
         dirty=true;
         Save();
     }
     internal void ClearRead(){
         // A hook can be read and cleared before its first metadata poll, or arrive later than the metadata.
-        foreach(var n in Items.Where(n=>!n.Unread && n.Key!="")){
+        foreach(var n in Items.Where(n=>!n.Unread && n.Key!="" && Visible(n))){
             string key=ConversationTitles.Key(n.Client.Id,n.Key);
             cleared[key]=new DateTimeOffset(n.Time).ToUnixTimeSeconds();
         }
         while(cleared.Count>Limit*2)cleared.Remove(cleared.MinBy(p=>p.Value).Key);
-        if(Items.RemoveAll(n=>!n.Unread)==0)return;
+        if(Items.RemoveAll(n=>!n.Unread && Visible(n))==0)return;
         dirty=true;
         Save();
     }

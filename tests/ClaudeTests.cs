@@ -85,5 +85,17 @@ internal static class ClaudeTests
         File.WriteAllText(index,desktop.ToJsonString());
         File.SetLastWriteTimeUtc(index,DateTime.UtcNow.AddSeconds(2));
         check(client.Running(paths,start) is [],"Claude turn edge clears busy state even before the process goes idle");
+        desktop["completedTurns"]=1;
+        desktop["lastAssistantCliSessionId"]=liveId;
+        File.WriteAllText(index,desktop.ToJsonString());
+        File.SetLastWriteTimeUtc(index,DateTime.UtcNow.AddSeconds(3));
+        state["statusUpdatedAt"]=(start+335)*1000;
+        File.WriteAllText(session,state.ToJsonString());
+        check(client.Running(paths,start+340) is [var resumed] && resumed==live with {Started=start+335},
+            "Claude re-enters busy after a completed turn without another user frame");
+        desktop["lastTurnEdgeAt"]=(start+610)*1000;
+        File.WriteAllText(index,desktop.ToJsonString());
+        File.SetLastWriteTimeUtc(index,DateTime.UtcNow.AddSeconds(4));
+        check(client.Running(paths,start+620) is [],"Claude continuation ends on the next desktop edge");
     }
 }

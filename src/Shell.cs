@@ -100,7 +100,7 @@ internal sealed partial class Shell:Form
             if(!test){
                 tray.Visible=true;
                 tray.Click+=(_,_)=>ShowInbox();
-                tray.BalloonTipClicked+=(_,_)=>{ShowInbox();if(balloonTarget is Note n && Feed.Items.Contains(n))OpenNote(n);};
+                tray.BalloonTipClicked+=(_,_)=>{ShowInbox();if(balloonTarget is Note n && Feed.Visible(n) && Feed.Items.Contains(n))OpenNote(n);};
                 shellMessage=RegisterWindowMessage("SHELLHOOK");
                 RegisterShellHookWindow(Handle);
                 timer.Tick+=(_,_)=>Poll();timer.Start();Poll();

@@ -49,6 +49,8 @@ internal sealed partial class Shell
                     shell.ShowInbox();Pump();
                     var button=shell.rows.Controls.OfType<Button>().First(b=>b.Text.StartsWith("中台 · "));
                     button.PerformClick();Pump();
+                    Assert(!shell.hubHost!.Visible,"expand before navigation");
+                    shell.rows.Controls.OfType<Button>().First(b=>b.Text.StartsWith("中台 · ")).PerformClick();Pump();
                     Assert(shell.hubHost!.Visible && Find<C.TextBlock>(board).Any(t=>t.Text.Contains("#"+c.Id)),"card navigation");
                     log.WriteLine("open delivered card without submitting PASS");
                 }
@@ -62,6 +64,20 @@ internal sealed partial class Shell
                     run with{Id=12,Title="模型检查",Agent="模型助手",State="queued",Ended=null,Retry=now.AddMinutes(2)},
                     run with{Id=13,Title="交付清单整理",State="unknown"},run with{Id=14,Title="数据归档",State="done"}],[card]);
                 shell.hubData=fixture;
+                shell.ShowInbox();Pump();
+                Button Row()=>shell.rows.Controls.OfType<Button>().Single(b=>Equals(b.Tag,"hub:20"));
+                Assert(Row().Height==shell.S(CompactHeight),"compact pending card");
+                Row().PerformClick();Pump();
+                Assert(Row().Height==shell.S(82),"expand pending card");
+                Row().PerformClick();Pump();
+                Assert(shell.hubHost!.Visible && !shell.side.Visible,"open expanded pending card");
+                shell.ShowInbox();Pump();
+                Row().Controls.OfType<Button>().Single(b=>b.Text.StartsWith("本次移除")).PerformClick();
+                shell.DrawFeed();Pump();
+                Assert(!shell.rows.Controls.OfType<Button>().Any(b=>Equals(b.Tag,"hub:20")) &&
+                    shell.hubData.Pending.Count()==1,"hide without resolving");
+                shell.ShowHub();Pump();
+                log.WriteLine("compact hub card, expand, navigate and hide without answering PASS");
                 var sent=new List<(int? Choice,string Text)>();
                 board=new HubBoard(()=>{},(_,option,text)=>{sent.Add((option,text));return Task.FromResult("accepted");});
                 shell.hubHost!.Child=board.Frame();

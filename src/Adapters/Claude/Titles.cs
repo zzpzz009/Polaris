@@ -67,9 +67,14 @@ internal sealed partial class ClaudeClient
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){return null;}
         if(busy.Count==0)return [];
         List<RunningChat> result=[];
-        bool ok=ReadSessions(paths,true,(id,host,_,_,frame)=>{
+        bool ok=ReadSessions(paths,true,(id,host,_,done,frame)=>{
+            if(!busy.TryGetValue((id,host),out var active))return;
+            // A continuation can enter busy again without a new user frame.
+            // Only a new busy transition in the same live process can supersede an edge.
+            if(frame==0 && done>0 && done*1000>=active.Start-5000 && active.Busy/1000>done+5)
+                frame=active.Busy;
             // A cold launch can register the process just after the desktop records the prompt.
-            if(frame>0 && frame/1000<=now && busy.TryGetValue((id,host),out var active)
+            if(frame>0 && frame/1000<=now
                 && frame>=active.Start-5000 && frame<=active.Busy+5000)
                 result.Add(new(ConversationTitles.Key(Id,id),frame/1000));
         });

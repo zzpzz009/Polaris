@@ -98,23 +98,25 @@ internal sealed partial class Shell
         return result;
     }
     void DrawHubCards(){
-        var cards=hubData.Pending.ToArray();
+        var cards=hubData.Pending.Where(c=>!hiddenHub.Contains(c.Id)).ToArray();
         if(cards.Length==0)return;
         var title=LabelOf("中台待处理  "+cards.Length+(hubOnline?"":"  ·  离线"),10,Amber,true);
         title.Size=new(S(SideWidth-36),S(28));rows.Controls.Add(title);
         foreach(var card in cards){
             var agent=hubData.Runs.FirstOrDefault(x=>x.Id==card.Run)?.Agent??card.Agent;
             string label=card.Kind=="ask"?"等我决定":"待确认";
-            var b=ActionButton("中台 · "+card.Title,Color.White,Ink,()=>ShowHub(card.Id),border:true);
-            b.Size=new(S(SideWidth-36),S(82));b.Radius=10;
+            var b=ActionButton("中台 · "+card.Title,Color.White,Ink,null,border:true);
+            b.Size=new(S(CardWidth),S(82));b.Radius=10;
             b.Content=(g,button)=>{
                 int w=button.Width-S(28);
                 DrawHubIcon(g,S(14),S(8),S(16));
-                Write(g,label+"   ·   "+agent,Caption,Amber,new(S(37),S(6),w-S(23),S(20)));
+                Write(g,label+"   ·   "+agent,Caption,Amber,new(S(37),S(6),w-S(68),S(20)));
                 Write(g,card.Title,Strong,Ink,new(S(14),S(26),w,S(26)));
                 Write(g,card.Body.ReplaceLineEndings(" "),Caption,Muted,new(S(14),S(52),w,S(22)));
             };
-            rows.Controls.Add(b);
+            AddInboxCard(b,"hub:"+card.Id,card.Title,card.Kind=="ask"?"待决定":"待确认",Amber,
+                card.Created.LocalDateTime,null,false,false,()=>hiddenHub.Add(card.Id),()=>ShowHub(card.Id),
+                "中台 · "+agent+" · "+card.Title);
         }
     }
 }

@@ -355,6 +355,29 @@ internal static class Check
                 for(int y=0;y<first.Height;y++)
                     for(int x=0;x<first.Width;x++)if(first.GetPixel(x,y)!=second.GetPixel(x,y))changed++;
                 Require(changed>12 && changed<first.Width*first.Height/10,"only the live arc should move");
+                if(mode=="--smoke"){
+                    Button Row()=>Buttons(shell).Single(b=>Equals(b.Tag,client.Id+":live-round"));
+                    var small=Row().Height;
+                    Require(small<=shell.DeviceDpi*40/96,"default single row");
+                    Row().PerformClick();Pump();
+                    Require(Row().Height>small*2,"click to expand");
+                    shell.DrawFeed();Pump();
+                    Require(Row().Height>small*2,"refresh keeps expansion");
+                    Row().Controls.OfType<Button>().Single(b=>b.Text=="收起").PerformClick();Pump();
+                    Require(Row().Height==small,"collapse");
+                    foreach(var app in Client.All)if(app!=client)
+                        shell.Feed.UpdateRunning(app,[new("live-round",start)]);
+                    shell.DrawFeed();Pump();
+                    Require(Buttons(shell).Count(b=>b.AccessibleName?.Contains(" · 执行中 · ")==true)==Client.All.Length,"all clients show activity");
+                    using var preview=new Bitmap(shell.Width,shell.Height);
+                    shell.DrawToBitmap(preview,shell.ClientRectangle);
+                    preview.Save(Path.Combine(dir,"rows.png"));
+                    Row().Controls.OfType<Button>().Single(b=>b.Text.StartsWith("本次移除")).PerformClick();Pump();
+                    shell.DrawFeed();Pump();
+                    Require(!Buttons(shell).Any(b=>Equals(b.Tag,client.Id+":live-round")),"dismiss survives refresh");
+                    foreach(var app in Client.All)if(app!=client)shell.Feed.UpdateRunning(app,[]);
+                    output.WriteLine("compact, expand, refresh, collapse, four active adapters and session dismissal PASS");
+                }
                 shell.Feed.UpdateRunning(client,[]);
                 shell.DrawFeed();
                 Require(!Buttons(shell).Any(b=>b.AccessibleName?.Contains(" · 执行中 · ")==true),"stale running card");

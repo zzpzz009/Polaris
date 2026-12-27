@@ -19,10 +19,15 @@ internal sealed partial class Shell
 
     readonly System.Windows.Forms.Timer spinTimer=new(){Interval=65};
     readonly List<FluentButton> spinners=[];
+    readonly HashSet<long> hiddenHub=[];
+    string? expandedCard;
+    const int CardWidth=SideWidth-36,CompactHeight=36;
     void SetUpInbox(Label heading,FluentButton read){
         spinTimer.Tick+=(_,_)=>{
             if(!rows.Visible || WindowState==FormWindowState.Minimized)return;
-            foreach(var b in spinners)if(b.Visible)b.Invalidate(new Rectangle(S(12),b.Height-S(32),S(23),S(22)));
+            foreach(var b in spinners)if(b.Visible)b.Invalidate(b.Height==S(CompactHeight)
+                ?new Rectangle(S(160),S(6),S(21),S(24))
+                :new Rectangle(S(12),b.Height-S(32),S(23),S(22)));
         };
         Disposed+=(_,_)=>spinTimer.Dispose();
         if(!test){
@@ -141,7 +146,7 @@ internal sealed partial class Shell
 
     void Notify(Note[] batch){
         DrawFeed();
-        var show=ToAlert(batch,mode);
+        var show=ToAlert(batch.Where(Feed.Visible),mode);
         if(show.Length==0 || test)return;
         var lead=show[0];
         balloonTarget=show.Length==1?lead:null;
@@ -199,6 +204,61 @@ internal sealed partial class Shell
         navigation=null;
     }
 
+    void AddInboxCard(FluentButton b,string key,string title,string state,Color color,DateTime time,
+        Client? client,bool unread,bool running,Action remove,Action open,string hint){
+        bool expanded=expandedCard==key;
+        b.Tag=key;
+        b.Margin=new Padding(0,0,0,S(4));
+        if(!expanded){
+            b.Size=new Size(S(CardWidth),S(CompactHeight));
+            b.Radius=7;
+            b.Content=(g,card)=>{
+                if(client==null)DrawHubIcon(g,S(9),S(10),S(16));
+                else Mark(g,client,S(9),S(10),S(16));
+                if(unread){
+                    using var dot=new SolidBrush(client?.Color??Accent);
+                    g.FillEllipse(dot,S(22),S(7),S(5),S(5));
+                }
+                Write(g,title.ReplaceLineEndings(" "),unread||running?Strong:Body,Ink,
+                    new(S(33),0,S(running?125:136),card.Height));
+                if(running)Spin(g,color,new(S(164),S(12),S(12),S(12)));
+                Write(g,state,Caption,color,new(S(178),0,S(41),card.Height),TextFormatFlags.HorizontalCenter);
+                Write(g,time.ToString(time.Date==DateTime.Today?"HH:mm":"MM/dd"),Caption,Muted,
+                    new(S(219),0,S(40),card.Height),TextFormatFlags.Right);
+            };
+        }
+        void Tool(string text,string glyph,int x,Action action){
+            var tool=ActionButton(text,b.BackColor,Muted,action);
+            tool.AccessibleName=text;
+            tool.SetBounds(S(x),S(expanded?8:5),S(24),S(25));
+            tool.Content=(g,t)=>Write(g,glyph,Symbols,Muted,t.ClientRectangle,TextFormatFlags.HorizontalCenter);
+            tips.SetToolTip(tool,text);
+            b.Controls.Add(tool);
+        }
+        Tool("本次移除，重启工作台后恢复","\uE711",CardWidth-26,()=>{
+            remove();
+            if(expandedCard==key)expandedCard=null;
+            DrawFeed();
+        });
+        if(expanded)Tool("收起","\uE70E",CardWidth-51,()=>{expandedCard=null;DrawFeed();});
+        b.Click+=(_,_)=>{
+            if(expanded){open();return;}
+            expandedCard=key;
+            DrawFeed();
+            var current=rows.Controls.OfType<Button>().FirstOrDefault(c=>Equals(c.Tag,key));
+            if(current!=null)rows.ScrollControlIntoView(current);
+        };
+        tips.SetToolTip(b,hint+"\n"+(expanded?(client==null?"点击查看中台待办":"点击打开对应客户端或对话"):"点击展开"));
+        rows.Controls.Add(b);
+    }
+
+    void Spin(Graphics g,Color color,Rectangle circle){
+        using var track=new Pen(Mix(Color.White,color,22),S(2));
+        using var arc=new Pen(color,S(2)){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round};
+        g.DrawEllipse(track,circle);
+        g.DrawArc(arc,circle,(int)(Environment.TickCount64%1000)*0.36f,105);
+    }
+
     internal void DrawFeed(){
         var cards=Feed.Display();
         var unread=cards.Where(n=>n.Unread).ToList();
@@ -229,6 +289,7 @@ internal sealed partial class Shell
         }
         spinners.Clear();
         spinTimer.Stop();
+        int scroll=-rows.AutoScrollPosition.Y;
         rows.SuspendLayout();
         rows.BackColor=Paper;
         while(rows.Controls.Count>0)rows.Controls[0].Dispose();
@@ -241,7 +302,7 @@ internal sealed partial class Shell
             .OrderByDescending(n=>n.Unread && n.Priority>0).ThenByDescending(n=>n.Kind=="running")
             .ThenByDescending(n=>n.Unread).ThenByDescending(n=>n.Unread?n.Priority:0)
             .ThenByDescending(n=>n.Time).ToArray();
-        if(visible.Length==0 && !hubData.Pending.Any()){
+        if(visible.Length==0 && !hubData.Pending.Any(c=>!hiddenHub.Contains(c.Id))){
             string message=filter switch{
                 1=>"未读消息已处理完",2=>"暂无重要提醒",
                 _ when sources.Values.Contains(State.Configured)=>"暂无通知\n\n已配置的客户端触发事件后，\n提醒会出现在这里。",
@@ -261,48 +322,43 @@ internal sealed partial class Shell
             string when=note.Time.ToString(note.Time.Date==DateTime.Today?"HH:mm:ss":"MM/dd HH:mm");
             Color source=note.Client.Color;
             bool running=note.Kind=="running";
-            var b=ActionButton("",note.Unread || running?Mix(Color.White,source,5):Color.White,Ink,()=>OpenNote(note),border:true);
+            var b=ActionButton("",note.Unread || running?Mix(Color.White,source,5):Color.White,Ink,null,border:true);
             if(running)spinners.Add(b);
             b.Radius=10;
             b.Border=note.Unread || running?Mix(Color.White,source,32):Line;
             b.AccessibleName=$"{note.Client.Name} · {note.DisplayName} · {note.Title} · {when}";
-            const int width=SideWidth-36;
+            const int width=CardWidth;
             var titleFont=note.Unread || running?Strong:Body;
             int titleHeight=Math.Clamp(TextRenderer.MeasureText(note.DisplayName,titleFont,new Size(S(width-28),int.MaxValue),Wrap).Height,S(21),S(85));
             b.Size=new Size(S(width),S(80)+titleHeight);
-            b.Margin=new Padding(0,0,0,S(9));
+            var color=running?source:note.Kind=="error"?Red:note.Priority>0?Amber:Color.FromArgb(21,113,83);
             b.Content=(g,card)=>{
                 int w=card.Width;
                 Mark(g,note.Client,S(14),S(12),S(18));
-                Write(g,note.Client.Name,ClientFont,source,new Rectangle(S(40),S(9),S(117),S(23)));
-                int end=w-S(note.Unread?30:14);
+                Write(g,note.Client.Name,ClientFont,source,new Rectangle(S(40),S(9),S(86),S(23)));
+                int end=w-S(note.Unread?68:54);
                 Write(g,when,Caption,Muted,new Rectangle(end-S(94),S(9),S(94),S(23)),TextFormatFlags.Right);
                 if(note.Unread){
                     using var dot=new SolidBrush(source);
-                    g.FillEllipse(dot,w-S(21),S(17),S(7),S(7));
+                    g.FillEllipse(dot,w-S(63),S(17),S(7),S(7));
                 }
                 TextRenderer.DrawText(g,note.DisplayName,titleFont,new Rectangle(S(11),S(38),S(width-28),titleHeight),Ink,
                     Wrap|TextFormatFlags.EndEllipsis);
                 int y=card.Height-S(32);
-                var color=running?source:note.Kind=="error"?Red:note.Priority>0?Amber:Color.FromArgb(21,113,83);
                 var symbol=note.Kind switch{"permission"=>"\uE72E","error"=>"\uE783","done"=>"\uE73E",_=>"\uEA8F"};
-                if(running){
-                    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    var circle=new Rectangle(S(16),y+S(4),S(13),S(13));
-                    using var track=new Pen(Mix(Color.White,source,22),S(2));
-                    using var arc=new Pen(color,S(2)){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round};
-                    g.DrawEllipse(track,circle);
-                    g.DrawArc(arc,circle,(int)(Environment.TickCount64%1000)*0.36f,105);
-                }else Write(g,symbol,Symbols,color,new Rectangle(S(14),y,S(19),S(22)));
+                if(running)Spin(g,color,new(S(16),y+S(4),S(13),S(13)));
+                else Write(g,symbol,Symbols,color,new Rectangle(S(14),y,S(19),S(22)));
                 Write(g,note.Title,Caption,color,new Rectangle(S(36),y,S(106),S(22)));
                 Write(g,note.Detail,Caption,Muted,new Rectangle(S(143),y,w-S(157),S(22)),TextFormatFlags.Right);
             };
-            tips.SetToolTip(b,b.AccessibleName+"\n"+(note.Detail==""?"":note.Detail+" · ")+
-                (note.WindowOnly?"点击切换到该客户端":"点击定位原对话"));
-            rows.Controls.Add(b);
+            string state=note.Kind switch{"done"=>"完成","input"=>"待输入","error"=>"异常","running"=>"执行中",
+                "permission"=>"待授权","reply"=>"回复",_=>"关注"};
+            AddInboxCard(b,note.Client.Id+":"+note.Key,note.DisplayName,state,color,note.Time,note.Client,note.Unread,
+                running,()=>Feed.Hide(note),()=>OpenNote(note),b.AccessibleName+(note.Detail==""?"":" · "+note.Detail));
         }
         if(spinners.Count>0)spinTimer.Start();
         rows.ResumeLayout();
+        if(scroll>0)rows.AutoScrollPosition=new Point(0,scroll);
     }
 
     void RefreshSources(){
