@@ -51,6 +51,7 @@ internal abstract partial class Client(int order,string id,string name,Color col
         obj.ValueKind==JsonValueKind.Object && obj.TryGetProperty(key,out var v) && v.ValueKind==JsonValueKind.String
             ?v.GetString():null;
 
+    internal virtual void ClassifyCompletions(ConversationTitles paths,IEnumerable<Note> notes){}
     internal virtual void ReadTitles(ConversationTitles paths,Action<string,string,bool,string> put){}
     internal virtual List<RunningChat>? Running(ConversationTitles paths,long now)=>[];
     // Null result means that the source was busy. Do not advance its time window.

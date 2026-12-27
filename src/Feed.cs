@@ -10,6 +10,7 @@ internal sealed record Note(Client Client,string Kind,string Key,DateTime Time)
     internal string Project { get; set; }="";
     internal string Conversation="";
     internal bool Popup=true;
+    internal bool Background;
     internal bool WindowOnly=>Key=="" || !Client.HasHooks;
     internal string DisplayName=>Conversation!=""?Conversation:WindowOnly?Client.Name:"暂未获取对话名";
     internal string Detail=>Conversation!="" || WindowOnly?Project:(Project+" #"+Key[..Math.Min(6,Key.Length)]).Trim();
@@ -37,7 +38,7 @@ internal sealed class Feed
     // Hide the conversation, including future replacements, only for this process.
     readonly HashSet<(Client,string)> hidden=[];
     internal void Hide(Note n)=>hidden.Add((n.Client,n.Key));
-    internal bool Visible(Note n)=>!hidden.Contains((n.Client,n.Key));
+    internal bool Visible(Note n)=>!n.Background && !hidden.Contains((n.Client,n.Key));
     internal bool UpdateRunning(Client app,List<RunningChat> chats){
         var existing=Running.Where(n=>n.Client==app).ToDictionary(n=>n.Key);
         bool changed=false;
@@ -61,14 +62,20 @@ internal sealed class Feed
         var cards=Items.ToDictionary(n=>(n.Client,n.Key));
         foreach(var active in Running){
             var key=(active.Client,active.Key);
-            if(cards.TryGetValue(key,out var current) && current.Time>=active.Time &&
+            if(cards.TryGetValue(key,out var current) && !current.Background && current.Time>=active.Time &&
                 (current.Kind is "done" or "reply" or "error" || current.Unread))continue;
             cards[key]=active;
         }
         return [..cards.Values.Where(Visible)];
     }
 
-    internal Feed(string inbox){
+    readonly ConversationTitles paths;
+    void Classify(IEnumerable<Note> batch){
+        foreach(var group in batch.Where(n=>n.Kind=="done").GroupBy(n=>n.Client))
+            group.Key.ClassifyCompletions(paths,group);
+    }
+    internal Feed(string inbox,ConversationTitles? paths=null){
+        this.paths=paths??new();
         this.inbox=inbox;
         state=Path.Combine(inbox,"history.json");
         Restore();
@@ -106,7 +113,8 @@ internal sealed class Feed
             Items.Remove(previous);
         }
         if(Items.Count==Limit){
-            int i=Items.FindLastIndex(n=>!n.Unread);
+            int i=Items.FindLastIndex(n=>n.Background);
+            if(i<0)i=Items.FindLastIndex(n=>!n.Unread);
             if(i<0){full=true;return false;}
             Items.RemoveAt(i);
         }
@@ -187,7 +195,7 @@ internal sealed class Feed
     internal int Read(){
         if(!loaded && !Restore())return 0;
         if(!Directory.Exists(inbox)){Save();return 0;}
-        int count=0;
+        List<Note> incoming=[];
         full=false;
         List<string> consumed=[];
         try{
@@ -199,7 +207,7 @@ internal sealed class Feed
                     string id=Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(file.Name+"|"+line)),0,16);
                     if(!seen.Contains(id)){
                         if(!Accept(note,out bool added))continue;
-                        if(added)count++;
+                        if(added)incoming.Add(note);
                         Remember(id);
                     }
                     consumed.Add(file.FullName);
@@ -210,7 +218,8 @@ internal sealed class Feed
         if(Save())
             foreach(string path in consumed)
                 try{File.Delete(path);}catch(Exception e) when(IsIO(e)){}
-        return count;
+        if(incoming.Count>0)Classify(incoming);
+        return incoming.Count;
     }
 
     // Persist only validated event fields and short replay IDs, never the client definition.
@@ -241,6 +250,7 @@ internal sealed class Feed
                 inactive=hidden.ToArray();
                 // Older histories kept each event. Only the newest state belongs on the card.
                 Items.AddRange(notes.OrderByDescending(n=>n.Time).DistinctBy(n=>(n.Client.Id,n.Key)));
+                Classify(Items);
                 foreach(var id in data.Seen)seen.Enqueue(id);
                 if(data.Cleared!=null)foreach(var pair in data.Cleared)cleared[pair.Key]=pair.Value;
                 dirty=path!=state || Items.Count!=notes.Count;
