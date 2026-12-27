@@ -11,6 +11,52 @@ internal sealed partial class ClaudeClient
             put(desktop,title,false,desktop);
         });
 
+    // A missing title is not evidence of automation. Desktop membership wins even without a title.
+    internal override void ClassifyCompletions(ConversationTitles paths,IEnumerable<Note> notes){
+        var pending=notes.Where(n=>n.Key.Length==16).ToLookup(n=>n.Key);
+        var wanted=pending.Select(g=>g.Key).ToHashSet();
+        if(wanted.Count==0 || !ReadSessions(paths,true,(id,host,_,_,_)=>{
+            wanted.Remove(ConversationTitles.Key(Id,id));
+            wanted.Remove(ConversationTitles.Key(Id,host));
+        }) || wanted.Count==0)return;
+        var projects=new DirectoryInfo(Path.Combine(SessionDir(paths),"..","projects"));
+        var options=new EnumerationOptions{AttributesToSkip=FileAttributes.ReparsePoint,IgnoreInaccessible=true};
+        try{
+            if(!projects.Exists || projects.Attributes.HasFlag(FileAttributes.ReparsePoint))return;
+            foreach(var dir in projects.EnumerateDirectories("*",options)){
+                foreach(var file in dir.EnumerateFiles("*.jsonl",options)){
+                    var id=Path.GetFileNameWithoutExtension(file.Name);
+                    if(!Guid.TryParseExact(id,"D",out _))continue;
+                    var key=ConversationTitles.Key(Id,id);
+                    if(!wanted.Remove(key))continue;
+                    if(IsSdkSession(file,id))
+                        foreach(var note in pending[key])note.Background=true;
+                    if(wanted.Count==0)return;
+                }
+            }
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+    }
+
+    static bool IsSdkSession(FileInfo file,string id){
+        // Inspect only top-level provenance in a bounded header, never infer from message text.
+        try{
+            using var stream=file.Open(FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            var buffer=new byte[32768];
+            int length=stream.ReadAtLeast(buffer,buffer.Length,throwOnEndOfStream:false);
+            ReadOnlyMemory<byte> data=buffer.AsMemory(0,length);
+            while(!data.IsEmpty){
+                int end=data.Span.IndexOf((byte)'\n');
+                if(end<0)break;
+                using var doc=JsonDocument.Parse(data[..end]);
+                data=data[(end+1)..];
+                var row=doc.RootElement;
+                if(Field(row,"entrypoint") is string source)
+                    return source=="sdk-cli" && Field(row,"sessionId")==id;
+            }
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){}
+        return false;
+    }
+
     internal override Func<ConversationTitles,long,long,List<RecoveredEvent>?> CompletionReader=>Completions;
     List<RecoveredEvent>? Completions(ConversationTitles paths,long since,long until){
         List<RecoveredEvent> result=[];

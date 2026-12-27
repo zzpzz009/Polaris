@@ -56,6 +56,36 @@ internal static class ClaudeTests
         check(Kind("PermissionRequest","sub")=="permission" && Kind("Notification","sub","agent_needs_input")=="input",
             "Claude keeps actionable permission and input hooks");
 
+        var inbox=Directory.CreateDirectory(Path.Combine(home,"background")).FullName;
+        var projects=Directory.CreateDirectory(Path.Combine(home,".claude","projects","sample")).FullName;
+        string Emit(string kind,string source="sdk-cli",bool mapped=false,bool mismatch=false){
+            var sessionId=Guid.NewGuid().ToString();
+            var key=ConversationTitles.Key(client.Id,sessionId);
+            var header=new {entrypoint=source,sessionId=mismatch?"other":sessionId};
+            File.WriteAllText(Path.Combine(projects,sessionId+".jsonl"),
+                "{}\n"+JsonSerializer.Serialize(header)+"\n");
+            if(mapped)File.WriteAllText(Path.Combine(folder,"local_"+sessionId+".json"),
+                JsonSerializer.Serialize(new{cliSessionId=sessionId,sessionId="local_"+sessionId,isArchived=false}));
+            File.WriteAllText(Path.Combine(inbox,sessionId+".evt"),$"claude|{kind}|{key}");
+            return key;
+        }
+        var tray=new Feed(inbox,paths);
+        var sdk=Emit("done");
+        var protectedKeys=new[]{Emit("done",mapped:true),Emit("done","cli"),Emit("done",mismatch:true),
+            Emit("permission"),Emit("input"),Emit("error")};
+        check(tray.Read()==7 && tray.Items.Count==7 && tray.Display().Count==6 &&
+            tray.Display().All(n=>protectedKeys.Contains(n.Key)) && !tray.Visible(tray.Items.Single(n=>n.Key==sdk)),
+            "Claude hides only verified SDK completions, keeps untitled desktop, CLI, mismatches and actions");
+        var restored=new Feed(inbox,paths);
+        check(restored.Items.Count==7 && restored.Display().Count==6 && !restored.Display().Any(n=>n.Key==sdk),
+            "Claude SDK filtering applies to history without deleting it");
+        var sdk2=Emit("done");
+        check(restored.Read()==1 && !restored.Display().Any(n=>n.Key==sdk2),
+            "Claude later SDK completions stay out of the visible inbox");
+        restored.Add(client,"permission",sdk,DateTime.Now.AddMinutes(1));
+        check(restored.Display().Any(n=>n.Key==sdk && n.Kind=="permission"),
+            "Claude permissions remain visible on a previously filtered session");
+
         using var process=System.Diagnostics.Process.GetCurrentProcess();
         string liveId=Guid.NewGuid().ToString();
         string host="local_"+liveId;

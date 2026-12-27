@@ -399,7 +399,7 @@ internal sealed partial class Shell
             string label=state switch{
                 State.Configured=>"已配置",State.Partial=>"命令不匹配",State.Disabled=>"钩子已禁用",
                 State.Missing=>"配置文件缺失",State.Unavailable=>"配置不可用",_=>"未接入"};
-            var last=Feed.Items.FirstOrDefault(n=>n.Client==app && n.Kind!="attention");
+            var last=Feed.Items.FirstOrDefault(n=>n.Client==app && !n.Background && n.Kind!="attention");
             var item=new ToolStripMenuItem($"{app.Name}    {label}");
             item.DropDownItems.Add(last==null?"列表中无事件记录":"最近保留 "+last.Time.ToString("MM/dd HH:mm:ss")).Enabled=false;
             bool backup=File.Exists(Integration.Backup(path));
