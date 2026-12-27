@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 
 namespace Workspace;
 
-internal readonly record struct RunningChat(string Key,long Started);
+internal readonly record struct RunningChat(string Key,long Started,int Milliseconds=0);
 internal readonly record struct RecoveredEvent(string Key,long Seconds,string Kind="done");
 
 internal abstract partial class Client(int order,string id,string name,Color color)

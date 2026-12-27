@@ -42,7 +42,7 @@ internal sealed class Feed
         var existing=Running.Where(n=>n.Client==app).ToDictionary(n=>n.Key);
         bool changed=false;
         foreach(var chat in chats.DistinctBy(c=>c.Key)){
-            var start=DateTimeOffset.FromUnixTimeSeconds(chat.Started).LocalDateTime;
+            var start=DateTimeOffset.FromUnixTimeSeconds(chat.Started).AddMilliseconds(chat.Milliseconds).LocalDateTime;
             if(existing.Remove(chat.Key,out var old)){
                 if(old.Time==start)continue;
                 Running.Remove(old);

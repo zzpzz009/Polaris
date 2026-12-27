@@ -35,6 +35,13 @@ internal sealed partial class ClaudeClient
             || marked("standingAsk") || marked("interruptedAwaitingPerson"))return 0;
         long frame=Number(obj,"latestUserFrameAt"),edge=Number(obj,"lastTurnEdgeAt"),error=Number(obj,"errorAt");
         if(marked("errorAt") && (error<=0 || error>=frame))return 0;
+        // Claude Desktop also writes lastTurnEdgeAt on entry, before refreshing the user frame.
+        // An open turn cannot confirm the preceding assistant's completion.
+        long opened=Number(obj,"turnOpenAt");
+        if(opened>0 && opened>=edge){
+            if(!marked("personsMessageFailed"))pending=opened;
+            return 0;
+        }
         if(frame>edge && !marked("personsMessageFailed"))pending=frame;
         if(Field(obj,"lastAssistantCliSessionId")!=id || Number(obj,"completedTurns")<=0)return 0;
         return frame>0 && edge>frame?edge/1000:0;
@@ -76,7 +83,7 @@ internal sealed partial class ClaudeClient
             // A cold launch can register the process just after the desktop records the prompt.
             if(frame>0 && frame/1000<=now
                 && frame>=active.Start-5000 && frame<=active.Busy+5000)
-                result.Add(new(ConversationTitles.Key(Id,id),frame/1000));
+                result.Add(new(ConversationTitles.Key(Id,id),frame/1000,(int)(frame%1000)));
         });
         return ok?result:null;
     }
