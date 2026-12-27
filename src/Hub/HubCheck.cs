@@ -5,6 +5,19 @@ namespace Workspace;
 
 internal sealed partial class Shell
 {
+    internal void CheckHover(Button row,string? path=null){
+        var close=row.Controls.OfType<Button>().Single(b=>b.Text.StartsWith("本次移除"));
+        if(close.Visible && !row.ClientRectangle.Contains(row.PointToClient(Cursor.Position)))
+            throw new Exception("dismiss visible before hover");
+        typeof(Control).GetMethod("OnMouseEnter",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(row,[EventArgs.Empty]);
+        if(!close.Visible || !previewCards.TryGetValue(row,out var preview) || preview.Size.Height<=row.Height*2 ||
+            previews.GetToolTip(row)=="")throw new Exception("missing hover controls");
+        using var bitmap=new Bitmap(preview.Size.Width,preview.Size.Height);
+        using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.White);preview.Draw(g,preview.Size);}
+        if(path!=null)bitmap.Save(path);
+    }
+
     internal static int CheckHub(bool live){
         string dir=Path.Combine(AppContext.BaseDirectory,"checks",live?"hub-live":"hub-test");
         Directory.CreateDirectory(dir);
@@ -49,8 +62,6 @@ internal sealed partial class Shell
                     shell.ShowInbox();Pump();
                     var button=shell.rows.Controls.OfType<Button>().First(b=>b.Text.StartsWith("中台 · "));
                     button.PerformClick();Pump();
-                    Assert(!shell.hubHost!.Visible,"expand before navigation");
-                    shell.rows.Controls.OfType<Button>().First(b=>b.Text.StartsWith("中台 · ")).PerformClick();Pump();
                     Assert(shell.hubHost!.Visible && Find<C.TextBlock>(board).Any(t=>t.Text.Contains("#"+c.Id)),"card navigation");
                     log.WriteLine("open delivered card without submitting PASS");
                 }
@@ -67,17 +78,17 @@ internal sealed partial class Shell
                 shell.ShowInbox();Pump();
                 Button Row()=>shell.rows.Controls.OfType<Button>().Single(b=>Equals(b.Tag,"hub:20"));
                 Assert(Row().Height==shell.S(CompactHeight),"compact pending card");
+                shell.CheckHover(Row());
                 Row().PerformClick();Pump();
-                Assert(Row().Height==shell.S(82),"expand pending card");
-                Row().PerformClick();Pump();
-                Assert(shell.hubHost!.Visible && !shell.side.Visible,"open expanded pending card");
+                Assert(shell.hubHost!.Visible && !shell.side.Visible,"single click pending card");
                 shell.ShowInbox();Pump();
+                shell.CheckHover(Row());
                 Row().Controls.OfType<Button>().Single(b=>b.Text.StartsWith("本次移除")).PerformClick();
                 shell.DrawFeed();Pump();
                 Assert(!shell.rows.Controls.OfType<Button>().Any(b=>Equals(b.Tag,"hub:20")) &&
                     shell.hubData.Pending.Count()==1,"hide without resolving");
                 shell.ShowHub();Pump();
-                log.WriteLine("compact hub card, expand, navigate and hide without answering PASS");
+                log.WriteLine("compact hub card, hover, navigate and hide without answering PASS");
                 var sent=new List<(int? Choice,string Text)>();
                 board=new HubBoard(()=>{},(_,option,text)=>{sent.Add((option,text));return Task.FromResult("accepted");});
                 shell.hubHost!.Child=board.Frame();

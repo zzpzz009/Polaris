@@ -317,7 +317,7 @@ internal static class Check
                     shell.TestNavigation=n=>n.Client==selected.Client && n.Key==selected.Key?null:"wrong destination";
                     output.WriteLine("Failed navigation retains unread; retry targets exact client and session PASS");
                 }
-                shell.OpenNote(selected);Pump();
+                Buttons(shell).Single(b=>Equals(b.Tag,selected.Client.Id+":"+selected.Key)).PerformClick();Pump();
                 Require(!selected.Unread && shell.Feed.Items.Count(n=>n.Unread)==expected-1 && Windows.IsWindowVisible(targets[selected.Client]),"notification navigation");
                 output.WriteLine($"{targets.Count} clients / {expected} alerts / dedup / one read / navigation PASS");
                 var restored=new Feed(inbox);
@@ -359,12 +359,8 @@ internal static class Check
                     Button Row()=>Buttons(shell).Single(b=>Equals(b.Tag,client.Id+":live-round"));
                     var small=Row().Height;
                     Require(small<=shell.DeviceDpi*40/96,"default single row");
-                    Row().PerformClick();Pump();
-                    Require(Row().Height>small*2,"click to expand");
-                    shell.DrawFeed();Pump();
-                    Require(Row().Height>small*2,"refresh keeps expansion");
-                    Row().Controls.OfType<Button>().Single(b=>b.Text=="收起").PerformClick();Pump();
-                    Require(Row().Height==small,"collapse");
+                    shell.CheckHover(Row(),Path.Combine(dir,"preview.png"));
+                    Require(Row().Height==small,"preview keeps row height");
                     foreach(var app in Client.All)if(app!=client)
                         shell.Feed.UpdateRunning(app,[new("live-round",start)]);
                     shell.DrawFeed();Pump();
@@ -372,11 +368,12 @@ internal static class Check
                     using var preview=new Bitmap(shell.Width,shell.Height);
                     shell.DrawToBitmap(preview,shell.ClientRectangle);
                     preview.Save(Path.Combine(dir,"rows.png"));
+                    shell.CheckHover(Row());
                     Row().Controls.OfType<Button>().Single(b=>b.Text.StartsWith("本次移除")).PerformClick();Pump();
                     shell.DrawFeed();Pump();
                     Require(!Buttons(shell).Any(b=>Equals(b.Tag,client.Id+":live-round")),"dismiss survives refresh");
                     foreach(var app in Client.All)if(app!=client)shell.Feed.UpdateRunning(app,[]);
-                    output.WriteLine("compact, expand, refresh, collapse, four active adapters and session dismissal PASS");
+                    output.WriteLine("compact, hover, single click, four active adapters and session dismissal PASS");
                 }
                 shell.Feed.UpdateRunning(client,[]);
                 shell.DrawFeed();
