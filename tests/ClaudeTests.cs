@@ -72,7 +72,7 @@ internal static class ClaudeTests
         string index=Path.Combine(folder,host+".json");
         File.WriteAllText(index,desktop.ToJsonString());
         File.WriteAllText(session,state.ToJsonString());
-        var live=new RunningChat(ConversationTitles.Key(client.Id,liveId),start-1);
+        var live=new RunningChat(ConversationTitles.Key(client.Id,liveId),start-1,900);
         check(client.Running(paths,start) is [var current] && current==live,"Claude shows a busy live process matched to a pending desktop turn");
         foreach(var (key,value) in new[]{("status","idle"),("status","waiting"),("kind","background"),("procStart","1"),("hostSessionId","local_other")}){
             var stale=state.DeepClone();
@@ -91,11 +91,37 @@ internal static class ClaudeTests
         File.SetLastWriteTimeUtc(index,DateTime.UtcNow.AddSeconds(3));
         state["statusUpdatedAt"]=(start+335)*1000;
         File.WriteAllText(session,state.ToJsonString());
-        check(client.Running(paths,start+340) is [var resumed] && resumed==live with {Started=start+335},
+        check(client.Running(paths,start+340) is [var resumed] && resumed==live with {Started=start+335,Milliseconds=0},
             "Claude re-enters busy after a completed turn without another user frame");
         desktop["lastTurnEdgeAt"]=(start+610)*1000;
         File.WriteAllText(index,desktop.ToJsonString());
         File.SetLastWriteTimeUtc(index,DateTime.UtcNow.AddSeconds(4));
         check(client.Running(paths,start+620) is [],"Claude continuation ends on the next desktop edge");
+
+        // Replay a new turn with the previous user frame and a start edge 3 ms before turnOpenAt.
+        long next=start+780;
+        desktop["lastTurnEdgeAt"]=next*1000+124;
+        desktop["turnOpenAt"]=next*1000+127;
+        state["statusUpdatedAt"]=next*1000+138;
+        File.WriteAllText(session,state.ToJsonString());
+        File.WriteAllText(index,desktop.ToJsonString());
+        File.SetLastWriteTimeUtc(index,DateTime.UtcNow.AddSeconds(5));
+        var active=client.Running(paths,next+30);
+        check(active is [var open] && open==new RunningChat(live.Key,next,127) && read(paths,next,next+30) is [],
+            "Claude opening edge is live, not a completion, with an old user frame");
+        var feed=new Feed(Path.Combine(home,"demo"));
+        feed.Add(client,"done",live.Key,DateTimeOffset.FromUnixTimeSeconds(next).LocalDateTime);
+        feed.UpdateRunning(client,active!);
+        check(feed.Display() is [{Kind:"running"}],"Claude open turn supersedes a stale same-second completion");
+        state["status"]="idle";
+        File.WriteAllText(session,state.ToJsonString());
+        check(client.Running(paths,next+31) is [] && read(paths,next,next+31) is [],
+            "Claude open marker alone never starts a spinner or confirms completion");
+        desktop.Remove("turnOpenAt");
+        desktop["lastTurnEdgeAt"]=(next+40)*1000;
+        File.WriteAllText(index,desktop.ToJsonString());
+        File.SetLastWriteTimeUtc(index,DateTime.UtcNow.AddSeconds(6));
+        check(client.Running(paths,next+41) is [] && read(paths,next,next+41) is [var end] && end.Seconds==next+40,
+            "Claude replaces open turn with only the final completion");
     }
 }
