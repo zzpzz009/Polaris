@@ -40,12 +40,14 @@ internal sealed partial class Shell
     void ArrangeTabs(FluentButton brand,int width){
         const int drag=36,step=147;
         int right=width-3*CaptionWidth-12;
-        int bell=right-207-drag>=tabs.Count*step+132?132:68;
+        int hubWidth=width>=1100?91:62;
+        int bell=right-207-drag-hubWidth>=tabs.Count*step+132?132:68;
         Place(notifications,right-bell,7,bell,38);
-        bool compact=right-bell-207-drag<tabs.Count*135;
+        Place(hubTab,right-bell-hubWidth,7,hubWidth-4,38);
+        bool compact=right-bell-hubWidth-207-drag<tabs.Count*135;
         Place(brand,8,4,compact?119:177,44);
         if(tabs.Count==0)return;
-        int x=S(compact?142:207),space=notifications.Left-x-S(drag);
+        int x=S(compact?142:207),space=hubTab.Left-x-S(drag);
         // Keep equal tab widths when possible. In narrow windows distribute the
         // spare room evenly after reserving the measured name of each client.
         int[]? names=null;

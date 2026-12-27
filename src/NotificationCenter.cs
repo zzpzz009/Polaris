@@ -232,6 +232,7 @@ internal sealed partial class Shell
         rows.SuspendLayout();
         rows.BackColor=Paper;
         while(rows.Controls.Count>0)rows.Controls[0].Dispose();
+        DrawHubCards();
         if(Feed.Warning!=""){
             var error=LabelOf(Feed.Warning,9,Red);
             error.Size=new Size(S(286),S(42));rows.Controls.Add(error);
@@ -240,7 +241,7 @@ internal sealed partial class Shell
             .OrderByDescending(n=>n.Unread && n.Priority>0).ThenByDescending(n=>n.Kind=="running")
             .ThenByDescending(n=>n.Unread).ThenByDescending(n=>n.Unread?n.Priority:0)
             .ThenByDescending(n=>n.Time).ToArray();
-        if(visible.Length==0){
+        if(visible.Length==0 && !hubData.Pending.Any()){
             string message=filter switch{
                 1=>"未读消息已处理完",2=>"暂无重要提醒",
                 _ when sources.Values.Contains(State.Configured)=>"暂无通知\n\n已配置的客户端触发事件后，\n提醒会出现在这里。",

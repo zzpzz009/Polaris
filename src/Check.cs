@@ -31,7 +31,7 @@ internal static class Check
             Require(tab!=null && tab.Left>=right,"tab order or badge: "+label);
             right=tab!.Right;
         }
-        int bell=buttons.Single(b=>b.Text.StartsWith("通知中心")).Left;
+        int bell=buttons.Single(b=>b.Text.StartsWith("中台")).Left;
         Require(bell>right,"no caption drag area");
         int x=(right+bell)/2;
         var p=bar.PointToScreen(new Point(x,bar.Height/2));
@@ -106,6 +106,7 @@ internal static class Check
     internal static int Run(string[] args){
         if(args is ["--sample",var folder,var id] && Guid.TryParseExact(folder,"N",out _))
             return Alerts.Receive(["--notify",id],Path.Combine(AppContext.BaseDirectory,"checks","smoke",folder));
+        if(args is ["--hub-test" or "--hub-live"])return Shell.CheckHub(args[0]=="--hub-live");
         if(args is ["--fixture"]){
             using var form=new Form{Text="Workspace · 测试窗口",Size=new Size(604,431)};
             form.Controls.Add(new TextBox(){Text="test",Dock=DockStyle.Fill,Multiline=true});

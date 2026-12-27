@@ -64,6 +64,7 @@ internal sealed partial class Shell:Form
         }
         notifications=ActionButton("通知中心",Paper,Ink,()=>{side.Visible=!side.Visible;Arrange();DrawFeed();});
         nav.Controls.Add(notifications);
+        SetupHub();
         tips.SetToolTip(notifications,"通知中心");
         SetUpCaption();
         release=ActionButton("分离当前窗口",Color.White,Muted,()=>{if(active!=null)Release(active);},"\uE8A7");
@@ -103,6 +104,7 @@ internal sealed partial class Shell:Form
                 shellMessage=RegisterWindowMessage("SHELLHOOK");
                 RegisterShellHookWindow(Handle);
                 timer.Tick+=(_,_)=>Poll();timer.Start();Poll();
+                if(File.Exists(HubClient.TargetFile))RefreshHub();
             }
         };
         FormClosing+=(_,e)=>{
@@ -115,7 +117,7 @@ internal sealed partial class Shell:Form
                 MessageBox.Show(this,"仍有客户端没有恢复。请在客户端响应后再次点分离或关闭。","AI Workspace");
             }else{
                 if(!test)DeregisterShellHookWindow(Handle);
-                tray.Dispose();timer.Dispose();tips.Dispose();
+                hubStop.Cancel();tray.Dispose();timer.Dispose();tips.Dispose();
             }
         };
     }
@@ -137,6 +139,8 @@ internal sealed partial class Shell:Form
         catch(Exception ex){status.Text=ex.Message;}
     }
     internal void SelectTab(Client? app){
+        if(hubHost!=null)hubHost.Visible=false;
+        UpdateHubTab(false);
         CancelNavigation();
         waiting=null;pendingNote=null;
         active=app;
@@ -229,6 +233,7 @@ internal sealed partial class Shell:Form
             else if(Windows.Find().Any(x=>x.App==w))Open(w,pendingNote);
         }
         PollInbox();
+        if(DateTime.UtcNow>=hubDue && File.Exists(HubClient.TargetFile))RefreshHub();
     }
     static string Export(){
         var folder=Path.Combine(Program.Home,"examples",Guid.NewGuid().ToString("N"));
