@@ -86,6 +86,33 @@ internal static class ClaudeTests
         check(restored.Display().Any(n=>n.Key==sdk && n.Kind=="permission"),
             "Claude permissions remain visible on a previously filtered session");
 
+        const string tempProject="isolated_review-708";
+        var slug=System.Text.RegularExpressions.Regex.Replace(Path.Combine(Path.GetTempPath(),tempProject),"[^a-zA-Z0-9]","-");
+        Directory.CreateDirectory(Path.Combine(home,".claude","projects",slug,"memory"));
+        string Temporary(string kind,string project=tempProject,bool desktop=false,bool interactive=false){
+            var sessionId=Guid.NewGuid().ToString();
+            var key=ConversationTitles.Key(client.Id,sessionId);
+            if(desktop)File.WriteAllText(Path.Combine(folder,"local_"+sessionId+".json"),
+                JsonSerializer.Serialize(new{cliSessionId=sessionId,sessionId="local_"+sessionId,isArchived=false}));
+            if(interactive){
+                var sessions=Directory.CreateDirectory(Path.Combine(home,".claude","sessions")).FullName;
+                File.WriteAllText(Path.Combine(sessions,sessionId+".json"),JsonSerializer.Serialize(new{sessionId,kind="interactive"}));
+            }
+            var name=Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(project));
+            File.WriteAllText(Path.Combine(inbox,sessionId+".evt"),$"claude|{kind}|{key}|{name}");
+            return key;
+        }
+        var ephemeral=Temporary("done");
+        var kept=new[]{Temporary("done","ordinary"),Temporary("done",desktop:true),Temporary("done",interactive:true),
+            Temporary("input"),Temporary("error"),Temporary("permission")};
+        check(restored.Read()==7 && restored.Items.Single(n=>n.Key==ephemeral).Background &&
+            !restored.Display().Any(n=>n.Key==ephemeral),"Claude hides temporary completions with no saved session");
+        check(kept.All(k=>restored.Display().Any(n=>n.Key==k)),
+            "Claude keeps desktop, interactive, unknown projects and actionable temporary events");
+        var restart=new Feed(inbox,paths);
+        check(!restart.Display().Any(n=>n.Key==ephemeral) && kept.All(k=>restart.Display().Any(n=>n.Key==k)),
+            "Claude temporary session filtering survives restart without hiding actions");
+
         using var process=System.Diagnostics.Process.GetCurrentProcess();
         string liveId=Guid.NewGuid().ToString();
         string host="local_"+liveId;
