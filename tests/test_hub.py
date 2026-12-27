@@ -8,7 +8,7 @@ from unittest.mock import patch
 from io import BytesIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'src'/'Hub'))
-from board import project, answer
+from board import project, answer, enrich
 
 
 def fixture():
@@ -72,6 +72,41 @@ class Desktop(unittest.TestCase):
         run = project(self.db)['runs'][1]
         self.assertEqual(run['seen'],'recent')
         self.assertIsNone(run['ended'])
+        self.assertIsNone(run['heartbeat'])
+        self.assertIsNone(run['progress'])
+
+    def test_only_visible_worker_attempt_can_report(self):
+        self.db.execute("""UPDATE projections SET data=json_set(data,'$.state','claimed',
+                           '$.claimed_at','2025-01-01T10:00:00Z','$.seen_at','2025-01-01T10:05:00Z',
+                           '$.finished_at',NULL) WHERE collection='runs'""")
+        self.db.commit()
+        runs=project(self.db)['runs']
+        self.assertEqual([r['id'] for r in runs],[2,1])
+        runs[0]['worker']='other'
+        visited=[]
+        def collect(home,r):
+            visited.append(r['id'])
+            return [dict(kind=k,title=k,time='2025-01-01T10:0%d:00Z'%i)
+                    for i,k in enumerate(['start','done','result','blocked','activity'])]
+        enrich(None,runs,'node',collect)
+        self.assertEqual(visited,[1])
+        self.assertEqual(runs[0]['steps'],[])
+        self.assertEqual(runs[1]['heartbeat'],'2025-01-01T10:05:00Z')
+        self.assertEqual(runs[1]['progress'],'2025-01-01T10:02:00Z')
+        self.assertEqual(runs[1]['seen'],'recent')
+
+    def test_missing_steps_do_not_break_answers_or_finished_receipt(self):
+        runs=project(self.db)['runs']
+        for r in runs:
+            r.update(claimed='2025-01-01T10:00:00Z',progress='2025-01-01T11:00:00Z')
+        def collect(home,r):
+            if r['id']==2:
+                raise PermissionError()
+            return [dict(kind='result',title='ok',time='2025-01-01T10:10:00Z')]
+        enrich(None,runs,'node',collect)
+        self.assertEqual(runs[0]['steps'],[])
+        self.assertEqual(runs[1]['steps'][0]['title'],'ok')
+        self.assertEqual(runs[1]['progress'],'2025-01-01T11:00:00Z')
 
     @patch('board.http.client.HTTPConnection')
     def test_stale(self,http):

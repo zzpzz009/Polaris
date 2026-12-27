@@ -97,10 +97,13 @@ internal sealed partial class Shell
                 void Click(C.Button b)=>b.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
                 Assert(!Submit().IsEnabled,"initial choice");
                 var frame=(C.Border)shell.hubHost.Child;
-                var render=new W.Media.Imaging.RenderTargetBitmap((int)frame.ActualWidth,(int)frame.ActualHeight,96,96,W.Media.PixelFormats.Pbgra32);
-                render.Render(frame);
-                var png=new W.Media.Imaging.PngBitmapEncoder();png.Frames.Add(W.Media.Imaging.BitmapFrame.Create(render));
-                using(var file=File.Create(Path.Combine(dir,"board.png")))png.Save(file);
+                void Capture(string name){
+                    var render=new W.Media.Imaging.RenderTargetBitmap((int)frame.ActualWidth,(int)frame.ActualHeight,96,96,W.Media.PixelFormats.Pbgra32);
+                    render.Render(frame);
+                    var png=new W.Media.Imaging.PngBitmapEncoder();png.Frames.Add(W.Media.Imaging.BitmapFrame.Create(render));
+                    using var file=File.Create(Path.Combine(dir,name));png.Save(file);
+                }
+                Capture("board.png");
                 Find<C.RadioButton>(board).First().IsChecked=true;
                 Assert(Submit().IsEnabled,"choice");Click(Submit());Pump();
                 var input=Find<C.TextBox>(board).Single(t=>t.AcceptsReturn);
@@ -114,6 +117,62 @@ internal sealed partial class Shell
                 board.Update(fixture with{Cards=[card with{State="decided",Answer="通过",Version=2}]},true,"已同步");Pump();
                 Assert(!Find<C.RadioButton>(board).Any(),"answered elsewhere");
                 log.WriteLine("choice / text / offline / remote answer PASS");
+
+                var progress=now.AddMinutes(-11);
+                var active=run with{Id=11,State="claimed",Attempts=0,Ended=null,Summary="",Seen=now,
+                    Heartbeat=now.AddSeconds(-25),Progress=progress,Steps=[
+                        new("start","核对来源",now.AddMinutes(-13)),new("done","已核对 12 个来源",now.AddMinutes(-12)),
+                        new("result","可复用清单 8 份",progress),new("start","复查重复项",now.AddMinutes(-2)),
+                        new("activity","使用检索工具",null)]};
+                string[] ShowRun(HubRun r,bool online=true){
+                    board.Update(new([r],[]),online,online?"已同步":"离线");Pump();
+                    return Find<C.TextBlock>(board).Select(t=>t.Text).ToArray();
+                }
+                void CheckTimes(HubRun r){
+                    var texts=ShowRun(r);
+                    Assert(texts.Count(t=>t.StartsWith("运行心跳") && t.Contains(r.Heartbeat!.Value.LocalDateTime.ToString("HH:mm:ss"))
+                        && t.Contains(progress.LocalDateTime.ToString("HH:mm:ss")))==2,"independent clocks in list and detail");
+                    Assert(texts.Contains("超过 10 分钟未见新进展") && texts.Contains("当前步骤  复查重复项")
+                        && texts.Contains("复查重复项") && !texts.Any(t=>t.Contains("此前失败")),"heartbeat must not reset quiet time");
+                    Assert(texts.Any(t=>t.Contains("阶段成果") && t.Contains("可复用清单")) &&
+                        texts.Any(t=>t.Contains("已完成步骤") && t.Contains("12 个来源")),"milestone and result");
+                    int timeline=Array.IndexOf(texts,"执行时间线");
+                    int latest=timeline<0?-1:Array.IndexOf(texts,"复查重复项",timeline);
+                    Assert(latest>timeline && Array.IndexOf(texts,"可复用清单 8 份",timeline)>latest &&
+                        texts.Contains("未记录时间") && texts.Contains("工具活动   使用检索工具"),"timed and untimed history");
+                }
+                CheckTimes(active);
+                CheckTimes(active with{Heartbeat=now});
+                Assert(!ShowRun(active,false).Any(t=>t.Contains("超过 10 分钟")),"no offline inference");
+                var blocked=active with{Steps=[..active.Steps!,new("blocked","缺少原始版本",now.AddMinutes(-1)),
+                    new("activity","读取文件",null)]};
+                var rows=ShowRun(blocked);
+                Assert(rows.Contains("受阻") && rows.Contains("阻断原因") && rows.Contains("缺少原始版本")
+                    && !rows.Contains("当前步骤"),"tool activity cannot clear a blocker");
+                var resumed=blocked with{Steps=[..blocked.Steps!,new("done","补齐原始版本",now),
+                    new("start","继续复查",now)],Progress=now};
+                rows=ShowRun(resumed);
+                Assert(rows.Contains("当前步骤  继续复查") && !rows.Contains("受阻") &&
+                    !rows.Any(t=>t.Contains("超过 10 分钟")) && rows.Contains("缺少原始版本"),"resume and retain history");
+                rows=ShowRun(resumed with{State="done",Ended=now,Summary="检查通过"});
+                Assert(rows.Contains("检查通过") && !rows.Any(t=>t.Contains("当前步骤")),"finished runs drop current step");
+                var pending=card with{Id=27,Run=blocked.Id,Title="可以用备份的版本吗？",Body="请选择版本。"};
+                board.Update(new([blocked with{State="done",Ended=now}],[pending]),true,"已同步");Pump();
+                rows=Find<C.TextBlock>(board).Select(t=>t.Text).ToArray();
+                Assert(rows.Contains("等我决定") && rows.Contains("本轮阻断原因   缺少原始版本") &&
+                    !rows.Contains("受阻") && !Submit().IsEnabled,"keep the reason and original form while awaiting a decision");
+                log.WriteLine("heartbeat / progress / blocked / resume / finished / ask PASS");
+                var unknownTime=active with{Heartbeat=null,Progress=null,Steps=[new("activity","读取文件",null)]};
+                rows=ShowRun(unknownTime);
+                Assert(rows.Contains("超过 10 分钟未见新进展") && rows.Any(t=>t.Contains("运行心跳  暂无记录") &&
+                    t.Contains("暂无有效进展")) && rows.Any(t=>t.Contains("节点最近在线")),"use claim time, never node heartbeat");
+                rows=ShowRun(unknownTime with{Claimed=null,Steps=null});
+                Assert(!rows.Any(t=>t.Contains("超过 10 分钟")) && rows.Any(t=>t.Contains("暂无步骤记录")),"legacy run without claim or steps");
+                rows=ShowRun(unknownTime with{Steps=[new("unavailable","步骤记录超过上限",null)]});
+                Assert(rows.Contains("记录受限") && !rows.Any(t=>t.Contains("超过 10 分钟") || t=="受阻"),"incomplete report cannot prove a blocker");
+                log.WriteLine("missing times / tool activity / legacy run PASS");
+                board.Update(fixture with{Runs=[active,..fixture.Runs.Where(r=>r.Id!=active.Id)],Cards=[]},true,"隔离演示");Pump();
+                Capture("progress.png");
             }
             if(!live){
                 shell.ClientSize=new Size(shell.S(1871),shell.S(890));Pump();CheckInsets();

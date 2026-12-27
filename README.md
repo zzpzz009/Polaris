@@ -16,7 +16,31 @@ Windows x64 的原生桌面工作台，使用 .NET 9 和 WinForms。支持 Codex
 
 答复需已配置并运行原 desktop 通道。提交时读取其通道密钥，通过 SSH 标准输入交给同一台主机上的短时进程。进程重新校验卡片版本与范围，再用原送达编号请求该主机 HTTP 服务的 answer 接口，身份为 `Polaris Desktop`。如启用通道答复白名单，须已允许此身份。飞书照常处理。结果不确定时先刷新核对，程序不会自动重交。
 
-运行 `python -B tests/test_hub.py` 和候选程序的 `--hub-test` 可做隔离测试。`--hub-live` 仅检查已配置的中台读取和卡片定位，不提交任何答复。
+### 如何读执行进度
+
+节点最近在线反映整台执行器的连接情况。运行心跳取本轮的 `seen_at`，可能因中台合并写入而滞后。有效进展只取本次尝试的步骤完成、阶段成果，或带摘要的成功回执。工作台在同步时检查执行中的任务，从最近有效进展起算，尚无进展时从领取起算。超过 10 分钟仅显示文字提示。离线时暂停判断，恢复后重新计算。答复被接受只代表决定已记录，结果要看后续运行。
+
+中台主机与本机执行器可以补充步骤。工作台按获准显示的运行编号、执行节点和尝试次数读取该节点的记录。Windows 本机执行器需要可用的 `%WINDIR%\py.exe -3` 和 Python 3.10 或更高版本。其余节点仍显示中台记录的状态和回执。Claude Code 和 Codex 的结构化日志只提取已知工具类别与动作，不显示命令、参数、输出或对话。缺少工具时间时单列，工具活动不刷新进展。
+
+### 执行方如何补充说明
+
+有写入权限的脚本或智能体可在环境变量 `AGENT_AUTOLOOP_CONTEXT` 指向的文件旁追加 `progress.jsonl`。每行一条 UTF-8 JSON，须以换行结束。时间使用本次尝试期间带时区的 ISO 时间，标题限 160 个可打印字符。标题直接展示给用户，请勿写入口令、令牌或私人信息。示例使用 Node.js 标准库。
+
+```js
+import { appendFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+function report(kind, title) {
+  const file = join(dirname(process.env.AGENT_AUTOLOOP_CONTEXT), 'progress.jsonl')
+  appendFileSync(file, JSON.stringify({ time: new Date().toISOString(), kind, title }) + '\n')
+}
+```
+
+进入步骤时调用 `report('start', '检查第二批文件')`，完成时用 `done`，交付可核对的成果用 `result`。受阻时用 `blocked` 写明原因，恢复时再报 `start`。同类同名的完成和成果只计首次时间。需要用户决定时仍通过原有 `ask` 回执提问。未主动上报的任务不会凭工具活动估计完成比例。
+
+步骤随接单目录保留，清理后仍可查看中台回执。每轮最多展示最近 20 条说明和 8 条工具活动。说明超过 1 MiB 时提示记录受限，暂停基于它的停滞判断。
+
+运行 `python -B -m unittest discover -s tests -p "test_*.py"` 和候选程序的 `--hub-test` 可做隔离测试。`--hub-live` 仅检查已配置的中台读取和卡片定位，不提交任何答复。
 
 ## 版本管理
 
