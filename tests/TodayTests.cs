@@ -39,7 +39,30 @@ internal static class TodayTests
         check(read(paths,t,t+1) is {Count:2},"Today handles log truncation");
         File.AppendAllText(log,task.Replace("conversation-1","conversation-3")+"\n"+new string('x',1_100_000)+"\n");
         check(read(paths,t,t+1)?.Count==3,"Today does not lose a cycle followed by a large log burst");
-        using var locked=File.Open(log,FileMode.Open,FileAccess.Read,FileShare.None);
-        check(read(paths,t,t+1)==null,"Today retries on transient read failure");
+        using(var locked=File.Open(log,FileMode.Open,FileAccess.Read,FileShare.None)){
+            check(read(paths,t,t+1)==null && client.Running(paths,t)==null,"Today retries on transient read failure");
+        }
+
+        long now=t+60;
+        var stamp=DateTimeOffset.FromUnixTimeSeconds(now).UtcDateTime.ToString("O");
+        var start="""{"id":"canonical.ui.presentation_sla_started","payload":{"surface":"main_chat","trigger_source":"local_user","conversation_ref":"conversation-1","diagnostic_session_id":"session-a","presentation_mode":"main_bubble","sla_cycle_id":"cycle-a","diagnostic_timestamp":"STAMP"}}""".Replace("STAMP",stamp);
+        var working=start.Replace("main_chat","task_chat").Replace("local_user","server_working")
+            .Replace("main_bubble","task_working").Replace("\"cycle-a\"","\"cycle-b\",\"presentation_source\":\"realtime\"");
+        File.AppendAllLines(log,[start.Replace("local_user","remote_or_server"),working.Replace("realtime","cached"),
+            start.Replace("cycle-a",""),start.Replace("presentation_sla_started","conversation_initialize")]);
+        check(client.Running(paths,now) is {Count:0},"Today excludes remote, cached, page initialization and invalid cycles");
+        File.AppendAllLines(log,[start,working]);
+        var live=client.Running(paths,now+1);
+        check(live is {Count:2} && live.Contains(new RunningChat(done.Key,now)) && live.Contains(new RunningChat(received.Key,now))
+            && read(paths,now,now+1) is {Count:0},"Today starts share completion keys and do not emit notifications");
+        check(client.Running(paths,now+120) is [var ongoing] && ongoing.Key==done.Key &&
+            client.Running(paths,now+300) is {Count:0},"Today stale running state expires");
+        File.AppendAllLines(log,[start.Replace("sla_started","sla_completed").Replace("cycle-a","old-cycle"),
+            working.Replace("sla_started","sla_completed")]);
+        check(client.Running(paths,now+2) is [var next] && next.Key==received.Key,"Today closes only matching cycles");
+        File.AppendAllLines(log,[start.Replace("sla_started","sla_timed_out")]);
+        check(client.Running(paths,now+3) is {Count:0},"Today timed-out cycle disappears");
+        File.AppendAllLines(log,[start.Replace("cycle-a","cycle-c"),start.Replace("presentation_sla_started","send_failed")]);
+        check(client.Running(paths,now+4) is {Count:0},"Today failed send clears running state");
     }
 }

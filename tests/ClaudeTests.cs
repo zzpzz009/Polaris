@@ -55,5 +55,35 @@ internal static class ClaudeTests
             && Kind("Notification",null,"agent_completed")==null,"Claude only reports main Stop hooks");
         check(Kind("PermissionRequest","sub")=="permission" && Kind("Notification","sub","agent_needs_input")=="input",
             "Claude keeps actionable permission and input hooks");
+
+        using var process=System.Diagnostics.Process.GetCurrentProcess();
+        string liveId=Guid.NewGuid().ToString();
+        string host="local_"+liveId;
+        long start=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        string session=Path.Combine(Directory.CreateDirectory(Path.Combine(home,".claude","sessions")).FullName,process.Id+".json");
+        var state=new JsonObject{
+            ["pid"]=process.Id,["procStart"]=process.StartTime.ToFileTimeUtc().ToString(),
+            ["kind"]="interactive",["sessionId"]=liveId,["hostSessionId"]=host,
+            ["startedAt"]=start*1000-1000,["status"]="busy",["statusUpdatedAt"]=start*1000
+        };
+        var desktop=new JsonObject{
+            ["sessionId"]=host,["cliSessionId"]=liveId,["isArchived"]=false,["latestUserFrameAt"]=start*1000-100
+        };
+        string index=Path.Combine(folder,host+".json");
+        File.WriteAllText(index,desktop.ToJsonString());
+        File.WriteAllText(session,state.ToJsonString());
+        var live=new RunningChat(ConversationTitles.Key(client.Id,liveId),start-1);
+        check(client.Running(paths,start) is [var current] && current==live,"Claude shows a busy live process matched to a pending desktop turn");
+        foreach(var (key,value) in new[]{("status","idle"),("status","waiting"),("kind","background"),("procStart","1"),("hostSessionId","local_other")}){
+            var stale=state.DeepClone();
+            stale[key]=value;
+            File.WriteAllText(session,stale.ToJsonString());
+            check(client.Running(paths,start) is [],"Claude rejects mismatched or inactive session "+key+"="+value);
+        }
+        File.WriteAllText(session,state.ToJsonString());
+        desktop["lastTurnEdgeAt"]=start*1000;
+        File.WriteAllText(index,desktop.ToJsonString());
+        File.SetLastWriteTimeUtc(index,DateTime.UtcNow.AddSeconds(2));
+        check(client.Running(paths,start) is [],"Claude turn edge clears busy state even before the process goes idle");
     }
 }

@@ -261,6 +261,22 @@ if(Client.All.SingleOrDefault(c=>c.Id=="today") is {} today){
     saved.Recover(today,Enumerable.Range(0,420).Select(i=>new RecoveredEvent("main",stamp0+10+i,"reply")));
     Check(saved.Items.Count==0,"large same-chat burst stays cleared after restart");
 }
+var livePath=Path.Combine(root,"live");
+var liveFeed=new Feed(livePath);
+Check(liveFeed.UpdateRunning(client,[new("active",stamp0)]) && !liveFeed.UpdateRunning(client,[new("active",stamp0)]) &&
+    liveFeed.Display() is [{Kind:"running",Unread:false,Popup:false}] && liveFeed.Items.Count==0,"running shows immediately with no alert or duplicate");
+liveFeed.MarkAllRead();liveFeed.ClearRead();
+Check(liveFeed.Display().Count==1 && new Feed(livePath).Display().Count==0,"clear does not stop live display and restart never invents activity");
+liveFeed.Add(client,"permission","active",now.AddSeconds(3));
+Check(liveFeed.Display() is [{Kind:"permission",Unread:true}],"action needed takes priority over spinner");
+liveFeed.MarkAllRead();
+Check(liveFeed.Display() is [{Kind:"running"}],"activity resumes after action read");
+liveFeed.Recover(client,[new("active",stamp0+20)]);
+Check(liveFeed.Display() is [{Kind:"done",Unread:true}],"completion replaces active even before next poll");
+liveFeed.UpdateRunning(client,[new("active",stamp0+25)]);
+Check(liveFeed.Display() is [{Kind:"running",Unread:false}],"new round supersedes old completion");
+liveFeed.UpdateRunning(client,[]);
+Check(liveFeed.Running.Count==0 && liveFeed.Display() is [{Kind:"done"}],"ended run removes spinner and preserves history");
 CodexTests.Run(root,Check);
 ClaudeTests.Run(root,Check);
 AntigravityTests.Run(root,Check);

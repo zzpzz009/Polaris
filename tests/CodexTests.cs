@@ -62,5 +62,20 @@ internal static class CodexTests
         using(var locked=File.Open(history,FileMode.Open,FileAccess.Read,FileShare.None))
             check(read(paths,100,200)==null,"busy turn database does not advance polling");
         check(read(paths,100,200)?.Count==5,"retry recovers after unlock");
+        FixtureDb.Execute(history,$"""
+            ALTER TABLE thread_turns ADD COLUMN rollout_ordinal INTEGER DEFAULT 2;
+            INSERT INTO thread_turns VALUES('{fork}',210,NULL,'inProgress',3);
+            INSERT INTO thread_turns VALUES('{created}',215,NULL,'inProgress',4);
+            INSERT INTO thread_turns VALUES('{user}',25,NULL,'inProgress',1);
+            INSERT INTO thread_turns VALUES('{sub}',210,NULL,'inProgress',3);
+            INSERT INTO thread_turns VALUES('{review}',210,NULL,'inProgress',3);
+            INSERT INTO thread_turns VALUES('{archived}',210,NULL,'inProgress',3);
+            """);
+        var live=app.Running(paths,250);
+        check(live?.Count==2 && live.Contains(new RunningChat(Key(fork),210)) && live.Contains(new RunningChat(Key(created),215)),
+            "only current visible Codex runs, not stale inProgress rows, background or archived tasks");
+        FixtureDb.Execute(history,$"UPDATE thread_turns SET status='completed',completed_at=260 WHERE thread_id='{fork}' AND rollout_ordinal=3");
+        check(app.Running(paths,270) is [var stillRunning] && stillRunning.Key==Key(created),
+            "Codex completed chat leaves live list while the other continues");
     }
 }

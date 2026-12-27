@@ -340,6 +340,24 @@ internal static class Check
                 turns.Add(selected.Client,"done","turns",t.AddMinutes(2));
                 Require(turns.Items.Count==1 && Shell.ToAlert(turns.Items,0).Length==0,"repeat completion must stay silent");
                 output.WriteLine("second permission across turns survives debounce PASS");
+                var client=selected.Client;
+                var start=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                shell.Feed.UpdateRunning(client,[new("live-round",start)]);
+                shell.DrawFeed();Pump(150);
+                var activeCard=Buttons(shell).Single(b=>b.AccessibleName?.Contains(" · 执行中 · ")==true);
+                using var first=new Bitmap(activeCard.Width,activeCard.Height);
+                using var second=new Bitmap(activeCard.Width,activeCard.Height);
+                activeCard.DrawToBitmap(first,activeCard.ClientRectangle);
+                Pump(310);
+                activeCard.DrawToBitmap(second,activeCard.ClientRectangle);
+                int changed=0;
+                for(int y=0;y<first.Height;y++)
+                    for(int x=0;x<first.Width;x++)if(first.GetPixel(x,y)!=second.GetPixel(x,y))changed++;
+                Require(changed>12 && changed<first.Width*first.Height/10,"only the live arc should move");
+                shell.Feed.UpdateRunning(client,[]);
+                shell.DrawFeed();
+                Require(!Buttons(shell).Any(b=>b.AccessibleName?.Contains(" · 执行中 · ")==true),"stale running card");
+                output.WriteLine($"running card animation changed {changed} pixels, stopped on removal PASS");
                 pass=true;
             }finally{
                 if(mode=="--smoke" && pass)Buttons(shell).Single(b=>b.Text=="关闭").PerformClick();

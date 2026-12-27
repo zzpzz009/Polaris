@@ -17,7 +17,14 @@ internal sealed partial class Shell
     string warning="";
     string ModePath=>Path.Combine(Program.Home,"reminders.txt");
 
+    readonly System.Windows.Forms.Timer spinTimer=new(){Interval=65};
+    readonly List<FluentButton> spinners=[];
     void SetUpInbox(Label heading,FluentButton read){
+        spinTimer.Tick+=(_,_)=>{
+            if(!rows.Visible || WindowState==FormWindowState.Minimized)return;
+            foreach(var b in spinners)if(b.Visible)b.Invalidate(new Rectangle(S(12),b.Height-S(32),S(23),S(22)));
+        };
+        Disposed+=(_,_)=>spinTimer.Dispose();
         if(!test){
             try{mode=Math.Max(0,Array.IndexOf(modes,File.ReadAllText(ModePath)));}
             catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
@@ -61,9 +68,11 @@ internal sealed partial class Shell
     bool resolving;
     long nextLookup,nextCompletionCheck;
     readonly Dictionary<Client,long> completionSince=[];
+    readonly Dictionary<Client,long> lastLiveRead=[];
     async void PollInbox(){
         if(resolving)return;
         var old=Feed.Items.ToHashSet(ReferenceEqualityComparer.Instance);
+        bool activityChanged=false;
         Feed.Read();
         if(!test && Environment.TickCount64>=nextCompletionCheck){
             resolving=true;
@@ -71,14 +80,24 @@ internal sealed partial class Shell
                 nextCompletionCheck=Environment.TickCount64+3000;
                 long until=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-2;
                 foreach(var app in Client.All){
-                    if(app.CompletionReader is not {} read || !CanRecover(app))continue;
+                    if(!CanRecover(app)){
+                        activityChanged|=Feed.UpdateRunning(app,[]);
+                        continue;
+                    }
                     long since=completionSince.GetValueOrDefault(app,until-86400);
-                    List<RecoveredEvent>? turns;
-                    try{turns=await Task.Run(()=>read(titles,since,until));}
+                    List<RecoveredEvent>? turns=null;
+                    List<RunningChat>? live=null;
+                    try{
+                        (turns,live)=await Task.Run(()=>(app.CompletionReader?.Invoke(titles,since,until),app.Running(titles,until+2)));
+                    }
                     catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or DllNotFoundException or
-                         EntryPointNotFoundException or System.Text.Json.JsonException or InvalidDataException){continue;}
+                         EntryPointNotFoundException or System.Text.Json.JsonException or InvalidDataException){}
                     if(IsDisposed || Disposing)return;
-                    if(turns==null || !CanRecover(app))continue;
+                    if(!CanRecover(app))continue;
+                    if(live!=null)lastLiveRead[app]=until;
+                    if(live!=null || until-lastLiveRead.GetValueOrDefault(app)>30)
+                        activityChanged|=Feed.UpdateRunning(app,live??[]);
+                    if(turns==null)continue;
                     Feed.Recover(app,turns);
                     if(Feed.Warning=="")completionSince[app]=until-900;
                 }
@@ -88,14 +107,14 @@ internal sealed partial class Shell
         if(balloonTarget is Note target)
             balloonTarget=Feed.Items.Find(n=>n.Client==target.Client && n.Key==target.Key);
         bool renamed=false;
-        if(!test && (added.Length>0 || Environment.TickCount64>=nextLookup)){
-            var keys=Feed.Items.Where(n=>!n.WindowOnly).Select(n=>(n.Client.Id,n.Key)).ToArray();
+        if(!test && (activityChanged || added.Length>0 || Environment.TickCount64>=nextLookup)){
+            var keys=Feed.Items.Concat(Feed.Running).Where(n=>!n.WindowOnly).Select(n=>(n.Client.Id,n.Key)).Distinct().ToArray();
             if(keys.Length>0){
                 resolving=true;
                 try{
                     var names=await Task.Run(()=>titles.Lookup(keys));
                     if(IsDisposed || Disposing)return;
-                    foreach(var n in Feed.Items){
+                    foreach(var n in Feed.Items.Concat(Feed.Running)){
                         if(names.TryGetValue((n.Client.Id,n.Key),out var title) && title!=n.Conversation){
                             n.Conversation=title;
                             renamed=true;
@@ -106,7 +125,7 @@ internal sealed partial class Shell
             nextLookup=Environment.TickCount64+(added.Length>0?6000:45000);
         }
         if(added.Length>0)Notify(added);
-        else if(renamed)DrawFeed();
+        else if(renamed || activityChanged)DrawFeed();
         if(warning!=Feed.Warning){
             warning=Feed.Warning;
             status.Text=warning==""?"通知存储已恢复":warning;
@@ -181,7 +200,8 @@ internal sealed partial class Shell
     }
 
     internal void DrawFeed(){
-        var unread=Feed.Items.Where(n=>n.Unread).ToList();
+        var cards=Feed.Display();
+        var unread=cards.Where(n=>n.Unread).ToList();
         int important=unread.Count(n=>n.Priority>0);
         string count=unread.Count>0?"  "+unread.Count:"";
         notifications.Text="通知中心"+count;
@@ -207,6 +227,8 @@ internal sealed partial class Shell
             b.Content=(g,button)=>Tab(g,button,a,total);
             b.Invalidate();
         }
+        spinners.Clear();
+        spinTimer.Stop();
         rows.SuspendLayout();
         rows.BackColor=Paper;
         while(rows.Controls.Count>0)rows.Controls[0].Dispose();
@@ -214,8 +236,9 @@ internal sealed partial class Shell
             var error=LabelOf(Feed.Warning,9,Red);
             error.Size=new Size(S(286),S(42));rows.Controls.Add(error);
         }
-        var visible=Feed.Items.Where(n=>filter==0 || n.Unread && (filter==1 || n.Priority>0))
-            .OrderByDescending(n=>n.Unread).ThenByDescending(n=>n.Unread?n.Priority:0)
+        var visible=cards.Where(n=>filter==0 || n.Unread && (filter==1 || n.Priority>0))
+            .OrderByDescending(n=>n.Unread && n.Priority>0).ThenByDescending(n=>n.Kind=="running")
+            .ThenByDescending(n=>n.Unread).ThenByDescending(n=>n.Unread?n.Priority:0)
             .ThenByDescending(n=>n.Time).ToArray();
         if(visible.Length==0){
             string message=filter switch{
@@ -236,12 +259,14 @@ internal sealed partial class Shell
         foreach(var note in visible){
             string when=note.Time.ToString(note.Time.Date==DateTime.Today?"HH:mm:ss":"MM/dd HH:mm");
             Color source=note.Client.Color;
-            var b=ActionButton("",note.Unread?Mix(Color.White,source,5):Color.White,Ink,()=>OpenNote(note),border:true);
+            bool running=note.Kind=="running";
+            var b=ActionButton("",note.Unread || running?Mix(Color.White,source,5):Color.White,Ink,()=>OpenNote(note),border:true);
+            if(running)spinners.Add(b);
             b.Radius=10;
-            b.Border=note.Unread?Mix(Color.White,source,32):Line;
+            b.Border=note.Unread || running?Mix(Color.White,source,32):Line;
             b.AccessibleName=$"{note.Client.Name} · {note.DisplayName} · {note.Title} · {when}";
             const int width=SideWidth-36;
-            var titleFont=note.Unread?Strong:Body;
+            var titleFont=note.Unread || running?Strong:Body;
             int titleHeight=Math.Clamp(TextRenderer.MeasureText(note.DisplayName,titleFont,new Size(S(width-28),int.MaxValue),Wrap).Height,S(21),S(85));
             b.Size=new Size(S(width),S(80)+titleHeight);
             b.Margin=new Padding(0,0,0,S(9));
@@ -258,9 +283,16 @@ internal sealed partial class Shell
                 TextRenderer.DrawText(g,note.DisplayName,titleFont,new Rectangle(S(11),S(38),S(width-28),titleHeight),Ink,
                     Wrap|TextFormatFlags.EndEllipsis);
                 int y=card.Height-S(32);
-                var color=note.Kind=="error"?Red:note.Priority>0?Amber:Color.FromArgb(21,113,83);
+                var color=running?source:note.Kind=="error"?Red:note.Priority>0?Amber:Color.FromArgb(21,113,83);
                 var symbol=note.Kind switch{"permission"=>"\uE72E","error"=>"\uE783","done"=>"\uE73E",_=>"\uEA8F"};
-                Write(g,symbol,Symbols,color,new Rectangle(S(14),y,S(19),S(22)));
+                if(running){
+                    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    var circle=new Rectangle(S(16),y+S(4),S(13),S(13));
+                    using var track=new Pen(Mix(Color.White,source,22),S(2));
+                    using var arc=new Pen(color,S(2)){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round};
+                    g.DrawEllipse(track,circle);
+                    g.DrawArc(arc,circle,(int)(Environment.TickCount64%1000)*0.36f,105);
+                }else Write(g,symbol,Symbols,color,new Rectangle(S(14),y,S(19),S(22)));
                 Write(g,note.Title,Caption,color,new Rectangle(S(36),y,S(106),S(22)));
                 Write(g,note.Detail,Caption,Muted,new Rectangle(S(143),y,w-S(157),S(22)),TextFormatFlags.Right);
             };
@@ -268,6 +300,7 @@ internal sealed partial class Shell
                 (note.WindowOnly?"点击切换到该客户端":"点击定位原对话"));
             rows.Controls.Add(b);
         }
+        if(spinners.Count>0)spinTimer.Start();
         rows.ResumeLayout();
     }
 

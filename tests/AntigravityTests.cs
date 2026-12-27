@@ -34,8 +34,10 @@ internal static class AntigravityTests
         string log=Path.Combine(dir.FullName,"transcript.jsonl");
         FixtureDb.Execute(db,$"""
             CREATE TABLE conversation_summaries(conversation_id TEXT,step_count INTEGER,source TEXT,parent_conversation_id TEXT,
-                nesting_depth INTEGER,status TEXT,not_fully_idle INTEGER,killed INTEGER,last_user_input_step_index INTEGER,last_modified_time DATETIME);
-            INSERT INTO conversation_summaries VALUES('{id}',4,'','',0,'CASCADE_RUN_STATUS_IDLE',0,0,1,'2026-01-02 00:01:00.1234567+00:00');
+                nesting_depth INTEGER,status TEXT,not_fully_idle INTEGER,killed INTEGER,last_user_input_step_index INTEGER,
+                last_modified_time DATETIME,last_user_input_time DATETIME);
+            INSERT INTO conversation_summaries VALUES('{id}',4,'','',0,'CASCADE_RUN_STATUS_IDLE',0,0,1,
+                '2026-01-02 00:01:00.1234567+00:00','2026-01-02 00:00:00+00:00');
             """);
         const string reply="""{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-01-02T00:00:00Z"}""";
         long at=new DateTimeOffset(2026,1,2,0,0,0,TimeSpan.Zero).ToUnixTimeSeconds();
@@ -57,5 +59,24 @@ internal static class AntigravityTests
         }
         using(var locked=File.Open(log,FileMode.Open,FileAccess.Read,FileShare.None))
             check(read(paths,at,at)==null,"Antigravity retries a temporarily locked log");
+
+        check(client.Running(paths,at+60) is [],"Antigravity recent title update on idle chat stays idle");
+        const string active="""
+            UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING',not_fully_idle=1,killed=0,
+                source='',parent_conversation_id='',nesting_depth=0,last_user_input_step_index=-1,
+                last_user_input_time='2026-01-02 00:00:00+00:00';
+            """;
+        FixtureDb.Execute(db,active);
+        check(client.Running(paths,at+60) is [var live] && live==new RunningChat(ConversationTitles.Key(client.Id,id),at),
+            "Antigravity uses the matching top-level key and last user input time");
+        check(client.Running(paths,at+59) is [] && client.Running(paths,at+661) is [],
+            "Antigravity rejects future and stale running records");
+        foreach(var condition in new[]{"not_fully_idle=0","killed=1","nesting_depth=1","parent_conversation_id='child'",
+            "source='CORTEX_TRAJECTORY_SOURCE_CLI'","last_user_input_time=NULL","status='CASCADE_RUN_STATUS_IDLE'"}){
+            FixtureDb.Execute(db,active+"UPDATE conversation_summaries SET "+condition);
+            check(client.Running(paths,at+60) is [],"Antigravity not running for "+condition);
+        }
+        using(var locked=File.Open(db,FileMode.Open,FileAccess.Read,FileShare.None))
+            check(client.Running(paths,at+60)==null,"Antigravity retries a temporarily locked running index");
     }
 }

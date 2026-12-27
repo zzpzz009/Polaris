@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 
 namespace Workspace;
 
+internal readonly record struct RunningChat(string Key,long Started);
 internal readonly record struct RecoveredEvent(string Key,long Seconds,string Kind="done");
 
 internal abstract partial class Client(int order,string id,string name,Color color)
@@ -51,6 +52,7 @@ internal abstract partial class Client(int order,string id,string name,Color col
             ?v.GetString():null;
 
     internal virtual void ReadTitles(ConversationTitles paths,Action<string,string,bool,string> put){}
+    internal virtual List<RunningChat>? Running(ConversationTitles paths,long now)=>[];
     // Null result means that the source was busy. Do not advance its time window.
     internal virtual Func<ConversationTitles,long,long,List<RecoveredEvent>?>? CompletionReader=>null;
 }

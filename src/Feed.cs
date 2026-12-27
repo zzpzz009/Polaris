@@ -17,7 +17,7 @@ internal sealed record Note(Client Client,string Kind,string Key,DateTime Time)
         "permission" or "input"=>2,"error" or "attention"=>1,_=>0};
     internal string Title=>Kind switch{
         "done"=>"本轮已结束","input"=>"等待输入","error"=>"执行异常",
-        "reply"=>"收到回复","permission"=>"等待授权",_=>"客户端请求关注"};
+        "running"=>"执行中","reply"=>"收到回复","permission"=>"等待授权",_=>"客户端请求关注"};
 }
 
 internal sealed class Feed
@@ -32,6 +32,37 @@ internal sealed class Feed
     internal string Warning=>warning!="" ? warning :
         full && Items.Count==Limit && Items.All(n=>n.Unread) ? "未读通知已满，请先处理部分通知" : recovery;
     internal readonly List<Note> Items=[];
+    // Live activity is never saved as a notification or counted as a new alert.
+    internal readonly List<Note> Running=[];
+    internal bool UpdateRunning(Client app,List<RunningChat> chats){
+        var existing=Running.Where(n=>n.Client==app).ToDictionary(n=>n.Key);
+        bool changed=false;
+        foreach(var chat in chats.DistinctBy(c=>c.Key)){
+            var start=DateTimeOffset.FromUnixTimeSeconds(chat.Started).LocalDateTime;
+            if(existing.Remove(chat.Key,out var old)){
+                if(old.Time==start)continue;
+                Running.Remove(old);
+            }
+            var previous=Items.Find(n=>n.Client==app && n.Key==chat.Key);
+            Running.Add(new(app,"running",chat.Key,start){
+                Unread=false,Popup=false,Conversation=previous?.Conversation??"",Project=previous?.Project??""
+            });
+            changed=true;
+        }
+        foreach(var old in existing.Values)Running.Remove(old);
+        return changed || existing.Count>0;
+    }
+
+    internal List<Note> Display(){
+        var cards=Items.ToDictionary(n=>(n.Client,n.Key));
+        foreach(var active in Running){
+            var key=(active.Client,active.Key);
+            if(cards.TryGetValue(key,out var current) && current.Time>=active.Time &&
+                (current.Kind is "done" or "reply" or "error" || current.Unread))continue;
+            cards[key]=active;
+        }
+        return [..cards.Values];
+    }
 
     internal Feed(string inbox){
         this.inbox=inbox;
