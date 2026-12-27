@@ -61,6 +61,7 @@ internal sealed class HubBoard:C.Grid
     readonly C.Border left,right;
     HubSnapshot data=new([],[]);
     HubItem[] items=[];
+    DateTimeOffset asOf;
     string filter="",key="",message="",messageKey="",detailState="";
     int tab;
     bool online,compact,showDetail,sending;
@@ -122,7 +123,11 @@ internal sealed class HubBoard:C.Grid
     C.Button back=null!;
     internal void Update(HubSnapshot snapshot,bool connected,string status){
         sync.Text=status;sync.Foreground=connected?Muted:Red;
-        var changed=!ReferenceEquals(data,snapshot) || online!=connected;
+        // An unchanged (cached) successful snapshot can still cross the quiet threshold.
+        var now=DateTimeOffset.Now;
+        var changed=!ReferenceEquals(data,snapshot) || online!=connected
+            || connected && items.Any(x=>x.Quiet(asOf)!=x.Quiet(now));
+        if(connected)asOf=now;
         online=connected;
         if(!changed)return;
         data=snapshot;items=data.Items().OrderByDescending(x=>x.Time).ToArray();
@@ -136,6 +141,10 @@ internal sealed class HubBoard:C.Grid
         listScroll.ScrollToVerticalOffset(Array.IndexOf(displayed,found)*70);
     }
     HubItem[] displayed=[];
+    static string Clock(DateTimeOffset t)=>t.LocalDateTime.ToString(t.LocalDateTime.Date==DateTime.Today?"HH:mm:ss":"MM-dd HH:mm:ss");
+    static string Times(HubRun run)=>"运行心跳  "+(run.Heartbeat is {} beat?Clock(beat):"暂无记录")+"     ·     "+
+        (run.Progress is {} at?"有效进展  "+Clock(at):"暂无有效进展");
+    const string QuietHint="超过 10 分钟未见新进展";
     void RefreshList(bool reset=false){
         metrics.Children.Clear();
         string[] ids=["mine","claimed","queued","unknown"], names=["等我处理","执行中","排队中","需核查"];
@@ -172,15 +181,25 @@ internal sealed class HubBoard:C.Grid
             var title=tab==2?"#"+item.Run!.Id+"  "+item.Run.Title:item.Title;
             var name=Text(Single(title),14,chosen?Blue:Ink,true);
             name.ToolTip=title;
-            var summary=Text(Single(item.Brief),12,Muted);summary.Margin=new(0,5,0,0);
+            bool running=item.Run?.State=="claimed",blocked=item.State=="claimed" && item.Blocked;
+            var summary=Text(Single(item.Brief),12,blocked?Amber:Muted);summary.Margin=new(0,running?2:5,0,0);
+            summary.ToolTip=item.Brief;
             Add(grid,new C.StackPanel{Margin=new(0,0,9,0),VerticalAlignment=W.VerticalAlignment.Center,Children={name,summary}},0);
             var agent=Text(item.Agent,13,Ink,true);
             var source=Text(item.Source,11,Muted);source.Margin=new(0,5,0,0);
             Add(grid,new C.StackPanel{ToolTip=item.Agent+" · "+item.Source,Margin=new(0,0,5,0),
                 VerticalAlignment=W.VerticalAlignment.Center,Children={agent,source}},1);
-            Add(grid,Text(tab==2?RunLabel(item.Run!):item.Label,12,ColorOf(item.State),true),2);
+            Add(grid,Text(tab==2 && !blocked?RunLabel(item.Run!):item.Label,12,blocked?Amber:ColorOf(item.State),true),2);
             Add(grid,Text(item.Time.LocalDateTime.ToString(item.Time.LocalDateTime.Date==DateTime.Today?"HH:mm":"MM-dd"),12,Muted),3);
-            var b=Button(grid,()=>{key=item.Key;focusCard=0;showDetail=true;RefreshList();detailScroll.ScrollToTop();},chosen?Tint:White);
+            W.UIElement content=grid;
+            if(running){
+                bool quiet=online && item.Quiet(asOf);
+                var times=Text(Times(item.Run!)+(quiet?"     ·     "+QuietHint:""),11,quiet?Amber:Muted);
+                times.Margin=new(0,3,0,0);times.ToolTip=times.Text;
+                content=new C.StackPanel{Children={grid,times}};
+            }
+            var b=Button(content,()=>{key=item.Key;focusCard=0;showDetail=true;RefreshList();detailScroll.ScrollToTop();},chosen?Tint:White);
+            if(running)b.Padding=new(10,3,10,3);
             b.Height=70;list.Children.Add(b);
         }
         if(displayed.Length==0)list.Children.Add(Text(online?"  没有匹配的记录":"  尚无可用记录",14,Muted));
@@ -192,7 +211,8 @@ internal sealed class HubBoard:C.Grid
         "nothing"=>"无事可做","done"=>"已完成","cancelled"=>"已停止","queued"=>"排队中","claimed"=>"执行中","unknown"=>"待核查",_=>run.State};
     void ShowDetail(HubItem? item,bool reset){
         // Avoid stealing focus from a reply when another task changes.
-        var state=System.Text.Json.JsonSerializer.Serialize(new{item,focusCard,online,sending,message,messageKey});
+        bool quiet=online && item?.Quiet(asOf)==true;
+        var state=System.Text.Json.JsonSerializer.Serialize(new{item,focusCard,online,sending,message,messageKey,quiet});
         if(!reset && state==detailState)return;
         detailState=state;
         double pos=reset?0:detailScroll.VerticalOffset;
@@ -205,19 +225,37 @@ internal sealed class HubBoard:C.Grid
             var t=Text(s,size,ink,bold,true);t.Margin=new(6,gap,8,0);detail.Children.Add(t);
         }
         var run=item.Run;
-        LineOf(item.Label+(run==null?"":"    ·    运行 #"+run.Id),13,ColorOf(item.State),true);
+        LineOf(item.Label+(run==null?"":"    ·    运行 #"+run.Id),13,item.Blocked?Amber:ColorOf(item.State),true);
         LineOf(item.Title,19,Ink,true);
         LineOf(run?.Rule??item.Lead!.Rule,12,Muted);
         var role=run?.State=="queued"?(run.Attempts>0?"上次接单":"待接单"):run?.State=="unknown"?"上次接单":"执行智能体";
         LineOf(role+"    "+item.Agent+"    "+item.Source,13,Ink,true);
         if(run!=null && run.AgentId!=item.Agent)LineOf("智能体 ID   "+run.AgentId,12,Muted);
         if(run?.Seen is {} seen){
-            var stale=DateTimeOffset.Now-seen>TimeSpan.FromMinutes(3);
-            LineOf("节点最近心跳   "+HubItem.When(seen)+(stale?"   ·   已超过 3 分钟":"   ·   仅表示节点在线"),12,stale?Amber:Muted);
+            bool stale=online && asOf-seen>TimeSpan.FromMinutes(3);
+            LineOf("节点最近在线   "+Clock(seen)+(stale?"   ·   已超过 3 分钟":""),12,stale?Amber:Muted);
         }
-        if(item.Pending==null){
-            var box=Box(new C.StackPanel{Children={Text("当前进展",13,Blue,true),Text(item.Brief,14,Ink,false,true)}},Tint,13);
+        var current=item.Current;
+        if(item.Pending==null || current!=null){
+            var panel=new C.StackPanel();
+            var header=current?.Kind switch{
+                null=>"当前进展","start"=>"当前步骤","activity"=>"工具活动（不计入进展）",_=>HubItem.StepLabel(current)};
+            panel.Children.Add(Text(header,13,item.Blocked?Amber:Blue,true));
+            panel.Children.Add(Text(current?.Title??item.Brief,14,Ink,false,true));
+            foreach(var kind in new[]{"done","result"}){
+                var latest=item.Steps.LastOrDefault(s=>s.Kind==kind);
+                if(latest==null || latest==current || latest.Title==item.Brief)continue;
+                var line=Text(HubItem.StepLabel(latest)+"   "+latest.Title,13,Ink,false,true);
+                line.Margin=new(0,5,0,0);panel.Children.Add(line);
+            }
+            var box=Box(panel,item.Blocked?Paint("FFF5E6"):Tint,13);
             box.Margin=new(4,14,7,5);detail.Children.Add(box);
+        }
+        if(current==null && item.Phase is {Kind:"blocked"} stopped)
+            LineOf("本轮阻断原因   "+stopped.Title,13,Amber,true,12);
+        if(run!=null && (run.State=="claimed" || run.Heartbeat!=null || run.Progress!=null || item.Steps.Length>0)){
+            LineOf(Times(run),12,Muted);
+            if(quiet)LineOf(QuietHint,12,Amber);
         }
         if(message!="" && item.Key==messageKey)LineOf(message,13,Blue,true);
         foreach(var card in item.Cards.OrderByDescending(c=>c.Id==focusCard).ThenByDescending(c=>c.State=="open")){
@@ -245,8 +283,9 @@ internal sealed class HubBoard:C.Grid
             foreach(var e in run.Events)Event(e.Time,"触发事件",e.Title);
             Event(run.Created,"进入队列",run.Rule);
             Event(run.Claimed,"智能体领取",item.Agent+"  ·  "+item.Source);
-            if(run.Attempts>0)LineOf("尝试次数   "+run.Attempts,12,Muted);
+            if(run.Attempts>0)LineOf("此前失败   "+run.Attempts+" 次",12,Muted);
             if(run.State=="queued" && run.Error!="")LineOf("上次错误   "+run.Error,13,Red);
+            foreach(var step in item.Steps)Event(step.Time,HubItem.StepLabel(step),step.Title);
             Event(run.Ended,RunLabel(run),run.Error!=""?run.Error:run.Summary);
         }
         foreach(var c in item.Cards){
@@ -254,8 +293,13 @@ internal sealed class HubBoard:C.Grid
             Event(c.Decided,"已答复",c.Response);
             Event(c.Closed,c.State=="done"?"已完成":"通知结束",c.Result);
         }
-        foreach(var e in events.OrderByDescending(x=>x.At)){
-            LineOf("●   "+HubItem.When(e.At)+"    "+e.Title,13,Blue,true,12);LineOf(e.Info,12,Muted,false,3);
+        foreach(var e in events.AsEnumerable().Reverse().OrderByDescending(x=>x.At)){
+            LineOf("●   "+Clock(e.At)+"    "+e.Title,13,Blue,true,12);LineOf(e.Info,12,Muted,false,3);
+        }
+        var untimed=item.Steps.Where(s=>!s.Time.HasValue).ToArray();
+        if(untimed.Length>0){
+            LineOf("未记录时间",13,Muted,true,14);
+            foreach(var step in untimed)LineOf(HubItem.StepLabel(step)+"   "+step.Title,12,Muted);
         }
         detailScroll.ScrollToVerticalOffset(pos);
     }

@@ -2,6 +2,7 @@
 import http.client
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -78,6 +79,9 @@ def project(db):
                          created=r['created_at'], claimed=r['claimed_at'], ended=r['finished_at'],
                          retry=r['not_before'], stopping=bool(r['cancel_at']),
                          summary=r['summary'] or '', error=r['error'] or '',
+                         heartbeat=r.get('seen_at') if r['claimed_at'] else None,
+                         progress=r['finished_at'] if state=='done' and r['summary'] else None,
+                         steps=[],
                          seen=seen.get(agent['worker']) if state in ('queued','claimed','unknown') else None,
                          **agent)
     items = []
@@ -93,6 +97,49 @@ def project(db):
                           follow=[i for i in continuations.get(c['id'],[]) if i in runs],
                           **identity(c['agent'],'rules')))
     return dict(cards=items, runs=list(runs.values()))
+
+
+def enrich(home, runs, worker, collect_steps):
+    # Only the worker that owns a visible attempt can describe it. Never use a
+    # node's liveness, a file timestamp or tool traffic as a milestone.
+    if not worker:
+        return
+    history = 0
+    for r in runs:
+        if r['worker'] != worker or not r['claimed']:
+            continue
+        if r['state'] in ('done', 'cancelled'):
+            history += 1
+            if history > 60:
+                continue
+        elif r['state'] not in ('claimed', 'unknown'):
+            continue
+        try:
+            steps = collect_steps(home, r)
+            times = [s['time'] for s in steps if s['kind'] in ('done', 'result') and s['time']]
+            if times and not r.get('progress'):
+                r['progress'] = max(times, key=lambda x: datetime.fromisoformat(x.replace('Z','+00:00')))
+            r['steps'] = steps
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            continue
+
+
+def on_worker(home, runs, host):
+    try:
+        config = json.loads((home/'config.json').read_text(encoding='utf-8-sig'))
+        if host and urlsplit(config['url']).hostname != host:
+            return
+        worker = config.get('worker', {}).get('name')
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return
+    enrich(home, runs, worker, collect_steps)
+
+
+def local_steps(data):
+    runs = data['runs']
+    on_worker(Path.home()/'.agent-autoloop', runs, data['host'])
+    print(json.dumps({r['id']: dict(steps=r['steps'], progress=r.get('progress'))
+                      for r in runs if r.get('steps')}))
 
 
 def answer(db, data, request, url):
@@ -134,4 +181,6 @@ def main(request):
         url = json.loads((home/'config.json').read_text())['url']
         print(json.dumps(answer(db,data,request,url)))
     else:
+        db.close()
+        on_worker(home, data['runs'], None)
         print(json.dumps(data))
