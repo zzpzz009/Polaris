@@ -19,6 +19,7 @@ internal abstract partial class Client(int order,string id,string name,Color col
     internal Color Color=>color;
     internal virtual bool NativeSurface=>false;
     internal virtual bool AlignContent=>false;
+    internal virtual string? RenderLayerClass=>null;
     internal abstract bool Matches(string path);
     internal abstract void Launch();
 

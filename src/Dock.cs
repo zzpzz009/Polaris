@@ -15,6 +15,7 @@ internal sealed class Dock
     readonly uint pid, thread;
     // Codex 的透明区域依赖桌面合成。保留顶层绘制，仅关联外壳并跟随面板。
     readonly bool nativeSurface, alignContent;
+    readonly string? renderLayerClass;
     IntPtr host, owner;
     const int CornerPreference=33, SquareCorners=1;
     int originalCorner;
@@ -25,10 +26,11 @@ internal sealed class Dock
     public IntPtr Window { get; }
     public bool Alive => GetWindowThreadProcessId(Window, out uint id) == thread && id == pid;
 
-    public Dock(IntPtr window, bool nativeSurface=false, bool alignContent=false)
+    public Dock(IntPtr window, bool nativeSurface=false, bool alignContent=false, string? renderLayerClass=null)
     {
         this.nativeSurface = nativeSurface;
         this.alignContent = alignContent;
+        this.renderLayerClass = renderLayerClass;
         Window = window;
         thread = GetWindowThreadProcessId(window, out pid);
         if (thread == 0 || pid == Environment.ProcessId || !IsMainWindow())
@@ -90,7 +92,29 @@ internal sealed class Dock
     {
         if (!IsHosted() || IsHungAppWindow(Window)) return;
         if (nativeSurface) SyncSurface();
-        else Resize(Async);
+        else{
+            Resize(Async);
+            FitRenderLayer();
+        }
+    }
+
+    // A renderer can be recreated after the outer window has already been fitted.
+    // Re-query the direct child and correct only a displaced, full-client surface.
+    internal void FitRenderLayer(){
+        if(renderLayerClass==null || !IsHosted())return;
+        var layer=FindWindowExW(Window,0,renderLayerClass,null);
+        if(layer!=0)AlignRenderLayer(Window,layer);
+    }
+
+    internal static void AlignRenderLayer(nint window,nint layer){
+        // The GPU may reserve extra pixels until resizing settles. Do not resize its buffer.
+        if(!GetClientRect(window,out var area) || area.Right<=0 || area.Bottom<=0 ||
+            !GetClientRect(layer,out var size) || size.Right<area.Right || size.Bottom<area.Bottom)return;
+        Point offset=default;
+        if(MapWindowPoints(layer,window,ref offset,1)==0 || offset.IsEmpty ||
+            GetAncestor(layer,Parent)!=window)return;
+        const uint NoSize=1;
+        SetWindowPos(layer,0,0,0,0,0,Async|NoSize|NoActivate|NoZOrder);
     }
 
     bool IsHosted() => host != IntPtr.Zero && Alive &&
@@ -234,6 +258,9 @@ internal sealed class Dock
     }
 
     const string User32 = "user32.dll";
+    [DllImport(User32,CharSet=CharSet.Unicode,ExactSpelling=true)]
+    internal static extern nint FindWindowExW(nint parent,nint after,string cls,string? text);
+    [DllImport(User32)] static extern int MapWindowPoints(nint from,nint to,ref Point point,uint count);
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attr,out int value,int bytes);
     [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int bytes);
     [DllImport(User32, SetLastError = true)] static extern IntPtr SetWindowLongPtrW(IntPtr h, int index, IntPtr value);

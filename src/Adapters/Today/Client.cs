@@ -7,6 +7,7 @@ internal sealed partial class TodayClient():Client(40,"today","Today",Color.From
 {
     const string Uninstall=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\23fbbc54-735e-5753-a1fb-1d2e3089594e";
     internal override bool AlignContent=>true;
+    internal override string RenderLayerClass=>"Intermediate D3D Window";
 
     static string? InstallDir(){
         foreach(var hive in new[]{Registry.CurrentUser,Registry.LocalMachine}){

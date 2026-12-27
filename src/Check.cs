@@ -62,10 +62,40 @@ internal static class Check
         return (r,GetWindowLongW(h,-16),GetWindowLongW(h,-20),Windows.IsWindowVisible(h));
     }
     [DllImport("user32")] static extern bool ClientToScreen(nint win,ref Point point);
+    static void CheckRenderLayer(){
+        using var parent=new Panel{Size=new Size(1463,800)};
+        var layer=new Panel{Size=parent.ClientSize,Location=new Point(483,438)};
+        parent.Controls.Add(layer);
+        var root=parent.Handle;
+        var child=layer.Handle;
+        Dock.AlignRenderLayer(root,child);Pump(50);
+        Require(layer.Location==Point.Empty && layer.Size==parent.ClientSize,"displaced render layer");
+        layer.Bounds=new Rectangle(483,438,2048,800);
+        Dock.AlignRenderLayer(root,child);Pump(50);
+        Require(layer.Bounds==new Rectangle(0,0,2048,800),"oversized GPU buffer must keep its size");
+        layer.Bounds=new Rectangle(25,33,240,120);
+        Dock.AlignRenderLayer(root,child);Pump(50);
+        Require(layer.Bounds==new Rectangle(25,33,240,120),"must not move a partial layer");
+        using var unrelated=new Panel{Size=parent.Size};
+        layer.Bounds=new Rectangle(10,11,1463,800);
+        Dock.AlignRenderLayer(unrelated.Handle,child);Pump(50);
+        Require(layer.Location==new Point(10,11),"must not move another window's layer");
+    }
     static Rectangle Surface(nint win,Client app){
         if(!app.AlignContent){GetWindowRect(win,out var bounds);return bounds;}
         Point origin=default;
         if(!Windows.GetClientRect(win,out var content)||!ClientToScreen(win,ref origin))throw new Exception("client area");
+        if(app.RenderLayerClass is string cls){
+            // GPU buffers may temporarily be larger during resize. The origin must stay fixed.
+            var elapsed=Stopwatch.StartNew();
+            while(Dock.FindWindowExW(win,0,cls,null) is var layer && layer!=0){
+                Point actual=default;
+                Require(ClientToScreen(layer,ref actual) && actual==origin,app.Name+" render layer offset");
+                if(Windows.GetClientRect(layer,out var size) && size.Size==content.Size)break;
+                Require(elapsed.ElapsedMilliseconds<3000,app.Name+" render size did not settle");
+                Pump(60);
+            }
+        }
         return new Rectangle(origin.X,origin.Y,origin.X+content.Width,origin.Y+content.Height);
     }
     static void Pump(int ms=180){
@@ -97,6 +127,8 @@ internal static class Check
             var hooks=Client.All.Where(a=>a.HasHooks).ToArray();
             var codex=hooks.SingleOrDefault(app=>app.Id=="codex");
             if(mode=="--smoke"){
+                CheckRenderLayer();
+                output.WriteLine("Render offset 483,438 / partial and unrelated layers PASS");
                 Directory.CreateDirectory(inbox);
                 Alerts.Examples(inbox,Application.ExecutablePath);
                 if(codex!=null){

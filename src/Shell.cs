@@ -141,6 +141,8 @@ internal sealed partial class Shell:Form
         waiting=null;pendingNote=null;
         active=app;
 
+        // Correct a displaced renderer while its slot is still hidden.
+        if(app?.RenderLayerClass!=null)Docks[app].FitRenderLayer();
         home.Visible=app==null;
         foreach(var (a,p) in slots)p.Visible=a==app;
         release.Visible=app!=null;
@@ -157,7 +159,7 @@ internal sealed partial class Shell:Form
     internal bool Attach(Client app,nint win){
         if(Docks.ContainsKey(app))return false;
         try{
-            var dock=new Workspace.Dock(win,nativeSurface:app.NativeSurface,alignContent:app.AlignContent);
+            var dock=new Workspace.Dock(win,nativeSurface:app.NativeSurface,alignContent:app.AlignContent,renderLayerClass:app.RenderLayerClass);
             Docks.Add(app,dock);
             dock.Attach(slots[app].Handle);
             SelectTab(app);
@@ -220,6 +222,8 @@ internal sealed partial class Shell:Form
     void Poll(){
         FitSurfaces();
         foreach(var app in Docks.Keys.ToArray())if(!Docks[app].Alive)Release(app);
+        if(WindowState!=FormWindowState.Minimized && active!=null && Docks.TryGetValue(active,out var current))
+            current.FitRenderLayer();
         if(waiting is Client w){
             if(DateTime.UtcNow>=deadline){waiting=null;pendingNote=null;status.Text="未找到主窗口，请先在桌面打开 "+w.Name+" 再点标签。";}
             else if(Windows.Find().Any(x=>x.App==w))Open(w,pendingNote);
