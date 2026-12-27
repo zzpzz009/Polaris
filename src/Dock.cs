@@ -18,6 +18,8 @@ internal sealed class Dock
     readonly string? renderLayerClass;
     IntPtr host, owner;
     const int CornerPreference=33, SquareCorners=1;
+    const int NcRenderingEnabled=1, NcRenderingPolicy=2, FollowStyle=0, DisableRendering=1;
+    bool suppressShadow;
     int originalCorner;
     bool cornerSaved;
     uint style, exStyle;
@@ -66,6 +68,11 @@ internal sealed class Dock
                 if (owner == 0) throw Failed("定位工作台");
                 SetWindowLongPtrW(Window, -8, owner);
                 if (GetWindow(Window, Owner) != owner) throw Failed("关联原生窗口");
+                // Keep DWM from painting a shadow when Codex rebuilds its frame on a deep link.
+                if(DwmGetWindowAttribute(Window,NcRenderingEnabled,out int enabled,4)==0 && enabled!=0){
+                    int policy=DisableRendering;
+                    suppressShadow=DwmSetWindowAttribute(Window,NcRenderingPolicy,ref policy,4)==0;
+                }
                 cornerSaved=DwmGetWindowAttribute(Window,CornerPreference,out originalCorner,4)==0;
                 SyncSurface();
                 return;
@@ -202,6 +209,11 @@ internal sealed class Dock
         {
             if (cornerSaved) DwmSetWindowAttribute(Window,CornerPreference,ref originalCorner,4);
             Write(Style,style & ~(Maximized|Minimized));
+            if(suppressShadow){
+                int policy=FollowStyle;
+                DwmSetWindowAttribute(Window,NcRenderingPolicy,ref policy,4);
+                suppressShadow=false;
+            }
             if (!SetWindowPos(Window,0,0,0,0,0,NoMoveSize|NoZOrder|NoActivate|FrameChanged))
                 throw Failed("恢复原生边框");
             if (IsHosted()) SetWindowLongPtrW(Window, -8, 0);

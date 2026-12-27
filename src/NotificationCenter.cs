@@ -20,16 +20,28 @@ internal sealed partial class Shell
     readonly System.Windows.Forms.Timer spinTimer=new(){Interval=65};
     readonly List<FluentButton> spinners=[];
     readonly HashSet<long> hiddenHub=[];
-    string? expandedCard;
+    readonly ToolTip previews=new(){OwnerDraw=true,ShowAlways=true,InitialDelay=250,ReshowDelay=100,AutoPopDelay=30000};
+    readonly Dictionary<Control,(Size Size,Action<Graphics,Size> Draw)> previewCards=[];
     const int CardWidth=SideWidth-36,CompactHeight=36;
     void SetUpInbox(Label heading,FluentButton read){
         spinTimer.Tick+=(_,_)=>{
             if(!rows.Visible || WindowState==FormWindowState.Minimized)return;
-            foreach(var b in spinners)if(b.Visible)b.Invalidate(b.Height==S(CompactHeight)
-                ?new Rectangle(S(160),S(6),S(21),S(24))
-                :new Rectangle(S(12),b.Height-S(32),S(23),S(22)));
+            foreach(var b in spinners)if(b.Visible)b.Invalidate(new Rectangle(S(183),S(6),S(24),S(24)));
         };
-        Disposed+=(_,_)=>spinTimer.Dispose();
+        previews.Popup+=(_,e)=>{
+            if(e.AssociatedControl is {} row && previewCards.TryGetValue(row,out var preview))
+                e.ToolTipSize=preview.Size;
+            else e.Cancel=true;
+        };
+        previews.Draw+=(_,e)=>{
+            if(e.AssociatedControl is {} row && previewCards.TryGetValue(row,out var preview)){
+                e.Graphics.Clear(Color.White);
+                e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                preview.Draw(e.Graphics,preview.Size);
+                ControlPaint.DrawBorder(e.Graphics,e.Bounds,Line,ButtonBorderStyle.Solid);
+            }
+        };
+        Disposed+=(_,_)=>{spinTimer.Dispose();previews.Dispose();};
         if(!test){
             try{mode=Math.Max(0,Array.IndexOf(modes,File.ReadAllText(ModePath)));}
             catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
@@ -204,51 +216,44 @@ internal sealed partial class Shell
         navigation=null;
     }
 
-    void AddInboxCard(FluentButton b,string key,string title,string state,Color color,DateTime time,
-        Client? client,bool unread,bool running,Action remove,Action open,string hint){
-        bool expanded=expandedCard==key;
+    void AddInboxCard(FluentButton b,string key,string title,string symbol,Color color,DateTime time,
+        Client? client,bool unread,bool running,Action remove,Action open,string hint,Action<Graphics,Size> preview){
+        previewCards[b]=(b.Size,preview);
+        previews.SetToolTip(b,hint);
         b.Tag=key;
         b.Margin=new Padding(0,0,0,S(4));
-        if(!expanded){
-            b.Size=new Size(S(CardWidth),S(CompactHeight));
-            b.Radius=7;
-            b.Content=(g,card)=>{
-                if(client==null)DrawHubIcon(g,S(9),S(10),S(16));
-                else Mark(g,client,S(9),S(10),S(16));
-                if(unread){
-                    using var dot=new SolidBrush(client?.Color??Accent);
-                    g.FillEllipse(dot,S(22),S(7),S(5),S(5));
-                }
-                Write(g,title.ReplaceLineEndings(" "),unread||running?Strong:Body,Ink,
-                    new(S(33),0,S(running?125:136),card.Height));
-                if(running)Spin(g,color,new(S(164),S(12),S(12),S(12)));
-                Write(g,state,Caption,color,new(S(178),0,S(41),card.Height),TextFormatFlags.HorizontalCenter);
-                Write(g,time.ToString(time.Date==DateTime.Today?"HH:mm":"MM/dd"),Caption,Muted,
-                    new(S(219),0,S(40),card.Height),TextFormatFlags.Right);
-            };
-        }
-        void Tool(string text,string glyph,int x,Action action){
-            var tool=ActionButton(text,b.BackColor,Muted,action);
-            tool.AccessibleName=text;
-            tool.SetBounds(S(x),S(expanded?8:5),S(24),S(25));
-            tool.Content=(g,t)=>Write(g,glyph,Symbols,Muted,t.ClientRectangle,TextFormatFlags.HorizontalCenter);
-            tips.SetToolTip(tool,text);
-            b.Controls.Add(tool);
-        }
-        Tool("本次移除，重启工作台后恢复","\uE711",CardWidth-26,()=>{
+        b.Size=new Size(S(CardWidth),S(CompactHeight));
+        b.Radius=7;
+        b.Content=(g,card)=>{
+            if(client==null)DrawHubIcon(g,S(9),S(10),S(16));
+            else Mark(g,client,S(9),S(10),S(16));
+            if(unread){
+                using var dot=new SolidBrush(client?.Color??Accent);
+                g.FillEllipse(dot,S(22),S(7),S(5),S(5));
+            }
+            Write(g,title.ReplaceLineEndings(" "),unread||running?Strong:Body,Ink,new(S(33),0,S(146),card.Height));
+            if(running)Spin(g,color,new(S(188),S(12),S(12),S(12)));
+            else Write(g,symbol,Symbols,color,new(S(183),0,S(22),card.Height),TextFormatFlags.HorizontalCenter);
+            Write(g,time.ToString(time.Date==DateTime.Today?"HH:mm":"MM/dd"),Caption,Muted,
+                new(S(211),0,S(44),card.Height),TextFormatFlags.Right);
+        };
+        var close=ActionButton("本次移除，重启工作台后恢复",b.BackColor,Muted,()=>{
+            previews.Hide(b);
             remove();
-            if(expandedCard==key)expandedCard=null;
             DrawFeed();
         });
-        if(expanded)Tool("收起","\uE70E",CardWidth-51,()=>{expandedCard=null;DrawFeed();});
-        b.Click+=(_,_)=>{
-            if(expanded){open();return;}
-            expandedCard=key;
-            DrawFeed();
-            var current=rows.Controls.OfType<Button>().FirstOrDefault(c=>Equals(c.Tag,key));
-            if(current!=null)rows.ScrollControlIntoView(current);
-        };
-        tips.SetToolTip(b,hint+"\n"+(expanded?(client==null?"点击查看中台待办":"点击打开对应客户端或对话"):"点击展开"));
+        close.Visible=false;
+        close.SetBounds(S(CardWidth-26),S(5),S(24),S(25));
+        close.Content=(g,t)=>Write(g,"\uE711",Symbols,Muted,t.ClientRectangle,TextFormatFlags.HorizontalCenter);
+        tips.SetToolTip(close,close.Text);
+        b.Controls.Add(close);
+        void LeaveRow(object? sender,EventArgs e){
+            if(!b.ClientRectangle.Contains(b.PointToClient(Cursor.Position)))close.Visible=false;
+        }
+        b.MouseEnter+=(_,_)=>close.Visible=true;
+        b.MouseLeave+=LeaveRow;
+        close.MouseLeave+=LeaveRow;
+        b.Click+=(_,_)=>{previews.Hide(b);open();};
         rows.Controls.Add(b);
     }
 
@@ -292,6 +297,8 @@ internal sealed partial class Shell
         int scroll=-rows.AutoScrollPosition.Y;
         rows.SuspendLayout();
         rows.BackColor=Paper;
+        previews.RemoveAll();
+        previewCards.Clear();
         while(rows.Controls.Count>0)rows.Controls[0].Dispose();
         DrawHubCards();
         if(Feed.Warning!=""){
@@ -332,29 +339,29 @@ internal sealed partial class Shell
             int titleHeight=Math.Clamp(TextRenderer.MeasureText(note.DisplayName,titleFont,new Size(S(width-28),int.MaxValue),Wrap).Height,S(21),S(85));
             b.Size=new Size(S(width),S(80)+titleHeight);
             var color=running?source:note.Kind=="error"?Red:note.Priority>0?Amber:Color.FromArgb(21,113,83);
-            b.Content=(g,card)=>{
+            string symbol=note.Kind switch{
+                "permission"=>"\uE72E","input"=>"\uE70F","error"=>"\uE783","done"=>"\uE73E",
+                "reply"=>"\uE8BD",_=>"\uEA8F"};
+            void Preview(Graphics g,Size card){
                 int w=card.Width;
                 Mark(g,note.Client,S(14),S(12),S(18));
                 Write(g,note.Client.Name,ClientFont,source,new Rectangle(S(40),S(9),S(86),S(23)));
-                int end=w-S(note.Unread?68:54);
+                int end=w-S(note.Unread?30:14);
                 Write(g,when,Caption,Muted,new Rectangle(end-S(94),S(9),S(94),S(23)),TextFormatFlags.Right);
                 if(note.Unread){
                     using var dot=new SolidBrush(source);
-                    g.FillEllipse(dot,w-S(63),S(17),S(7),S(7));
+                    g.FillEllipse(dot,w-S(21),S(17),S(7),S(7));
                 }
                 TextRenderer.DrawText(g,note.DisplayName,titleFont,new Rectangle(S(11),S(38),S(width-28),titleHeight),Ink,
                     Wrap|TextFormatFlags.EndEllipsis);
                 int y=card.Height-S(32);
-                var symbol=note.Kind switch{"permission"=>"\uE72E","error"=>"\uE783","done"=>"\uE73E",_=>"\uEA8F"};
                 if(running)Spin(g,color,new(S(16),y+S(4),S(13),S(13)));
                 else Write(g,symbol,Symbols,color,new Rectangle(S(14),y,S(19),S(22)));
                 Write(g,note.Title,Caption,color,new Rectangle(S(36),y,S(106),S(22)));
                 Write(g,note.Detail,Caption,Muted,new Rectangle(S(143),y,w-S(157),S(22)),TextFormatFlags.Right);
-            };
-            string state=note.Kind switch{"done"=>"完成","input"=>"待输入","error"=>"异常","running"=>"执行中",
-                "permission"=>"待授权","reply"=>"回复",_=>"关注"};
-            AddInboxCard(b,note.Client.Id+":"+note.Key,note.DisplayName,state,color,note.Time,note.Client,note.Unread,
-                running,()=>Feed.Hide(note),()=>OpenNote(note),b.AccessibleName+(note.Detail==""?"":" · "+note.Detail));
+            }
+            AddInboxCard(b,note.Client.Id+":"+note.Key,note.DisplayName,symbol,color,note.Time,note.Client,note.Unread,
+                running,()=>Feed.Hide(note),()=>OpenNote(note),b.AccessibleName+(note.Detail==""?"":" · "+note.Detail),Preview);
         }
         if(spinners.Count>0)spinTimer.Start();
         rows.ResumeLayout();

@@ -107,16 +107,16 @@ internal sealed partial class Shell
             string label=card.Kind=="ask"?"等我决定":"待确认";
             var b=ActionButton("中台 · "+card.Title,Color.White,Ink,null,border:true);
             b.Size=new(S(CardWidth),S(82));b.Radius=10;
-            b.Content=(g,button)=>{
+            void Preview(Graphics g,Size button){
                 int w=button.Width-S(28);
                 DrawHubIcon(g,S(14),S(8),S(16));
-                Write(g,label+"   ·   "+agent,Caption,Amber,new(S(37),S(6),w-S(68),S(20)));
+                Write(g,label+"   ·   "+agent,Caption,Amber,new(S(37),S(6),w-S(23),S(20)));
                 Write(g,card.Title,Strong,Ink,new(S(14),S(26),w,S(26)));
                 Write(g,card.Body.ReplaceLineEndings(" "),Caption,Muted,new(S(14),S(52),w,S(22)));
-            };
-            AddInboxCard(b,"hub:"+card.Id,card.Title,card.Kind=="ask"?"待决定":"待确认",Amber,
+            }
+            AddInboxCard(b,"hub:"+card.Id,card.Title,card.Kind=="ask"?"\uE897":"\uE9D5",Amber,
                 card.Created.LocalDateTime,null,false,false,()=>hiddenHub.Add(card.Id),()=>ShowHub(card.Id),
-                "中台 · "+agent+" · "+card.Title);
+                "中台 · "+agent+" · "+card.Title,Preview);
         }
     }
 }
