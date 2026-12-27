@@ -23,8 +23,12 @@ internal sealed partial class AntigravityClient
     internal override (string Id,string Kind,string? Cwd)? ParseHook(JsonElement root){
         if(Field(root,"hookEventName")!="Stop" || Field(root,"conversationId") is not string id ||
            !root.TryGetProperty("fullyIdle",out var idle) || idle.ValueKind is not (JsonValueKind.True or JsonValueKind.False))return null;
+        // Older clients omit the root ID. A different root identifies a subagent.
+        if(Field(root,"rootConversationId") is { Length:>0 } owner && !id.Equals(owner,StringComparison.OrdinalIgnoreCase))return null;
         var kind=Field(root,"terminationReason") switch{
+            "USER_CANCELED"=>null,
             "ERROR" or "MAX_INVOCATIONS" or "MAX_FORCED_INVOCATIONS" or "MAX_TOKEN_BUDGET_EXCEEDED"=>"error",
+            string when !string.IsNullOrWhiteSpace(Field(root,"error"))=>"error",
             "NO_TOOL_CALL" or "TERMINAL_STEP_TYPE" when idle.GetBoolean()=>"done",
             _=>null
         };

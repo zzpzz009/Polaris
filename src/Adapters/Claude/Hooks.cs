@@ -26,13 +26,12 @@ internal sealed partial class ClaudeClient
 
     internal override (string Id,string Kind,string? Cwd)? ParseHook(JsonElement root){
         var kind=Field(root,"hook_event_name") switch{
-            "Stop"=>"done",
+            "Stop" when string.IsNullOrEmpty(Field(root,"agent_id"))=>"done",
             "PermissionRequest"=>"permission",
-            "StopFailure"=>"error",
+            "StopFailure" when string.IsNullOrEmpty(Field(root,"agent_id"))=>"error",
             "Notification"=>Field(root,"notification_type") switch{
                 "permission_prompt"=>"permission",
                 "elicitation_dialog" or "elicitation_url_dialog" or "agent_needs_input"=>"input",
-                "agent_completed"=>"done",
                 _=>null
             },
             _=>null

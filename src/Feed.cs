@@ -10,13 +10,14 @@ internal sealed record Note(Client Client,string Kind,string Key,DateTime Time)
     internal string Project { get; set; }="";
     internal string Conversation="";
     internal bool Popup=true;
-    internal string DisplayName=>Conversation!=""?Conversation:Key==""?Client.Name:"暂未获取对话名";
-    internal string Detail=>Conversation!="" || Key==""?Project:(Project+" #"+Key[..Math.Min(6,Key.Length)]).Trim();
+    internal bool WindowOnly=>Key=="" || !Client.HasHooks;
+    internal string DisplayName=>Conversation!=""?Conversation:WindowOnly?Client.Name:"暂未获取对话名";
+    internal string Detail=>Conversation!="" || WindowOnly?Project:(Project+" #"+Key[..Math.Min(6,Key.Length)]).Trim();
     internal int Priority=>Kind switch{
         "permission" or "input"=>2,"error" or "attention"=>1,_=>0};
     internal string Title=>Kind switch{
         "done"=>"本轮已结束","input"=>"等待输入","error"=>"执行异常",
-        "permission"=>"等待授权",_=>"客户端请求关注"};
+        "reply"=>"收到回复","permission"=>"等待授权",_=>"客户端请求关注"};
 }
 
 internal sealed class Feed
@@ -25,6 +26,7 @@ internal sealed class Feed
     static readonly UTF8Encoding Utf8=new(false,true);
     readonly string inbox,state;
     readonly Queue<string> seen=new();
+    readonly Dictionary<string,long> cleared=[];
     bool loaded,dirty,full;
     string warning="",recovery="";
     internal string Warning=>warning!="" ? warning :
@@ -42,7 +44,7 @@ internal sealed class Feed
         missingAdapter=false;
         var p=text.Split('|');
         if(p.Length is not (3 or 4) || p[0].Length is 0 or >64 || !p[0].All(char.IsAsciiLetterOrDigit) ||
-            p[1] is not ("done" or "error" or "permission" or "input" or "attention") ||
+            p[1] is not ("done" or "reply" or "error" or "permission" or "input" or "attention") ||
             (p[1]!="attention" && p[2]=="") || p[2].Length>64 ||
             p[2].Any(c=>!char.IsAsciiLetterOrDigit(c) && c!='-' && c!='_'))return null;
         string project=p.Length==4 ? Utf8.GetString(Convert.FromBase64String(p[3])) : "";
@@ -53,15 +55,19 @@ internal sealed class Feed
     }
 
     // True means consumed (including duplicates). Leave overflow on disk until space opens.
-    bool Accept(Note note,out bool added){
+    bool Accept(Note note,out bool added,bool confirmed=false){
         added=false;
         var previous=Items.Find(n=>n.Client==note.Client && n.Key==note.Key);
         if(previous!=null){
             if(previous.Time>note.Time || (previous.Time==note.Time && (previous.Kind is "done" or "error") && note.Priority==2))return true;
-            if(previous.Kind==note.Kind && (note.Time-previous.Time).TotalSeconds<4)return true;
+            if(previous.Kind==note.Kind && (note.Time-previous.Time).TotalSeconds<4){
+                // Two confirmed rounds have distinct stable timestamps. Debounce only unconfirmed hook echoes.
+                long previousSecond=new DateTimeOffset(previous.Time).ToUnixTimeSeconds();
+                if(!confirmed || !seen.Contains(ReplayId(previous.Client,previous.Kind,previous.Key,previousSecond)))return true;
+            }
             note.Conversation=previous.Conversation;
             if(note.Project=="")note.Project=previous.Project;
-            if(note.Kind=="done")note.Popup=false;
+            if(note.Kind is "done" or "reply")note.Popup=false;
             Items.Remove(previous);
         }
         if(Items.Count==Limit){
@@ -101,6 +107,12 @@ internal sealed class Feed
         Save();
     }
     internal void ClearRead(){
+        // A hook can be read and cleared before its first metadata poll, or arrive later than the metadata.
+        foreach(var n in Items.Where(n=>!n.Unread && n.Key!="")){
+            string key=ConversationTitles.Key(n.Client.Id,n.Key);
+            cleared[key]=new DateTimeOffset(n.Time).ToUnixTimeSeconds();
+        }
+        while(cleared.Count>Limit*2)cleared.Remove(cleared.MinBy(p=>p.Value).Key);
         if(Items.RemoveAll(n=>!n.Unread)==0)return;
         dirty=true;
         Save();
@@ -113,14 +125,17 @@ internal sealed class Feed
         dirty=true;
     }
 
-    internal void Recover(Client client,IEnumerable<(string Key,long Seconds)> turns){
+    static string ReplayId(Client client,string kind,string key,long seconds)=>
+        Convert.ToHexString(SHA256.HashData(Utf8.GetBytes($"{client.Id}/{kind}/{key}/{seconds}")),0,16);
+
+    internal void Recover(Client client,IEnumerable<RecoveredEvent> turns){
         if(!loaded)return;
-        foreach(var (key,seconds) in turns){
+        foreach(var (key,seconds,kind) in turns.GroupBy(t=>t.Key).Select(g=>g.MaxBy(t=>t.Seconds))){
             // A stable replay ID keeps cleared notifications cleared, including after a restart.
-            string id=Convert.ToHexString(SHA256.HashData(Utf8.GetBytes($"{client.Id}/done/{key}/{seconds}")),0,16);
-            if(seen.Contains(id))continue;
-            var note=new Note(client,"done",key,DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime);
-            if(Accept(note,out _))Remember(id);
+            string id=ReplayId(client,kind,key,seconds);
+            if(seen.Contains(id) || cleared.GetValueOrDefault(ConversationTitles.Key(client.Id,key))>=seconds)continue;
+            var note=new Note(client,kind,key,DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime);
+            if(Accept(note,out _,confirmed:true))Remember(id);
         }
         Save();
     }
@@ -166,7 +181,7 @@ internal sealed class Feed
     // Persist only validated event fields and short replay IDs, never the client definition.
     sealed record Row(string Event,DateTime Time,bool Unread);
     Row[] inactive=[];
-    sealed record Snapshot(Row[] Items,string[] Seen);
+    sealed record Snapshot(Row[] Items,string[] Seen,Dictionary<string,long>? Cleared=null);
     bool Restore(){
         warning="";
         foreach(string path in new[]{state,state+".bak"}){
@@ -174,6 +189,7 @@ internal sealed class Feed
                 var bytes=ReadBytes(path,256*1024);
                 var data=JsonSerializer.Deserialize<Snapshot>(bytes);
                 if(data?.Items is not {Length:<=Limit} || data.Seen is not {Length:<=Limit*2} ||
+                    data.Cleared?.Count>Limit*2 || data.Cleared?.Keys.Any(k=>k.Length!=16 || !k.All(char.IsAsciiHexDigit))==true ||
                     data.Seen.Any(id=>id is not {Length:32} || !id.All(char.IsAsciiHexDigit)))throw new InvalidDataException();
                 List<Note> notes=[];
                 List<Row> hidden=[];
@@ -191,6 +207,7 @@ internal sealed class Feed
                 // Older histories kept each event. Only the newest state belongs on the card.
                 Items.AddRange(notes.OrderByDescending(n=>n.Time).DistinctBy(n=>(n.Client.Id,n.Key)));
                 foreach(var id in data.Seen)seen.Enqueue(id);
+                if(data.Cleared!=null)foreach(var pair in data.Cleared)cleared[pair.Key]=pair.Value;
                 dirty=path!=state || Items.Count!=notes.Count;
                 if(!dirty){
                     try{dirty=!bytes.SequenceEqual(ReadBytes(state+".bak",256*1024));}
@@ -215,7 +232,7 @@ internal sealed class Feed
         try{
             Directory.CreateDirectory(inbox);
             var rows=Items.Select(n=>new Row($"{n.Client.Id}|{n.Kind}|{n.Key}|{Convert.ToBase64String(Utf8.GetBytes(n.Project))}",n.Time,n.Unread));
-            var bytes=JsonSerializer.SerializeToUtf8Bytes(new Snapshot(rows.Concat(inactive).Take(Limit).ToArray(),seen.ToArray()));
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(new Snapshot(rows.Concat(inactive).Take(Limit).ToArray(),seen.ToArray(),cleared));
             foreach(var path in new[]{state,state+".bak"}){
                 string temp=Path.Combine(inbox,Guid.NewGuid()+".tmp");
                 try{

@@ -33,6 +33,16 @@ internal sealed partial class CodexClient
             _=>null
         };
         if(kind==null || Field(root,"session_id") is not string id)return null;
+        // CLI sessions may not have a desktop row. Suppress only identified background work.
+        if(kind=="done" && Guid.TryParseExact(id,"D",out var guid)){
+            bool hidden=false;
+            string db=Path.Combine(Path.GetDirectoryName(HookPath)!,"state_5.sqlite");
+            bool read=ConversationTitles.ReadPairs(db,
+                $"SELECT id,archived FROM threads WHERE id='{guid:D}' AND "+
+                "(archived=1 OR agent_path IS NOT NULL OR thread_source IN ('subagent','guardian_review'))",
+                (_,_)=>hidden=true);
+            if(hidden || (!read && File.Exists(db)))return null;
+        }
         return (id,kind,Field(root,"cwd"));
     }
 }

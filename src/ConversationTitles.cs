@@ -66,13 +66,19 @@ internal sealed class ConversationTitles
     }
 
     // Windows includes SQLite. Open client databases read-only and never query messages.
-    internal static void ReadPairs(string path,string query,Action<string,string> put){
-        if(!File.Exists(path))return;
+    internal static bool ReadPairs(string path,string query,Action<string,string> put)=>
+        ReadRows(path,query,(first,second,_)=>put(first,second));
+
+    internal static bool ReadRows(string path,string query,Action<string,string,string> put){
+        if(!File.Exists(path))return false;
         nint db=0,stmt=0;
         try{
-            if(sqlite3_open_v2(path,out db,1,0)!=0 || sqlite3_prepare_v2(db,query,-1,out stmt,0)!=0)return;
-            while(sqlite3_step(stmt)==100)
-                put(Marshal.PtrToStringUTF8(sqlite3_column_text(stmt,0))??"",Marshal.PtrToStringUTF8(sqlite3_column_text(stmt,1))??"");
+            if(sqlite3_open_v2(path,out db,1,0)!=0 || sqlite3_prepare_v2(db,query,-1,out stmt,0)!=0)return false;
+            string Column(int i)=>Marshal.PtrToStringUTF8(sqlite3_column_text(stmt,i))??"";
+            bool third=sqlite3_column_count(stmt)>2;
+            int rc;
+            while((rc=sqlite3_step(stmt))==100)put(Column(0),Column(1),third?Column(2):"");
+            return rc==101;
         }finally{
             if(stmt!=0)sqlite3_finalize(stmt);
             if(db!=0)sqlite3_close(db);
@@ -82,6 +88,7 @@ internal sealed class ConversationTitles
     [DllImport(Sqlite)] static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)]string path,out nint db,int flags,nint vfs);
     [DllImport(Sqlite)] static extern int sqlite3_prepare_v2(nint db,[MarshalAs(UnmanagedType.LPUTF8Str)]string sql,int length,out nint stmt,nint tail);
     [DllImport(Sqlite)] static extern int sqlite3_step(nint stmt);
+    [DllImport(Sqlite)] static extern int sqlite3_column_count(nint stmt);
     [DllImport(Sqlite)] static extern nint sqlite3_column_text(nint stmt,int i);
     [DllImport(Sqlite)] static extern int sqlite3_finalize(nint stmt);
     [DllImport(Sqlite)] static extern int sqlite3_close(nint db);

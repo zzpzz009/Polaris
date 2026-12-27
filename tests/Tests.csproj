@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
-    <Compile Include="Tests.cs" />
+    <Compile Include="*Tests.cs" />
     <Compile Include="../src/ConversationWindow.cs" />
     <Compile Include="../src/Feed.cs" />
     <Compile Include="../src/Clients.cs" />

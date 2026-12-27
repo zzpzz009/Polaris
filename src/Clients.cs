@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 
 namespace Workspace;
 
+internal readonly record struct RecoveredEvent(string Key,long Seconds,string Kind="done");
+
 internal abstract partial class Client(int order,string id,string name,Color color)
 {
     // Discover only adapters compiled into this assembly. No external DLLs.
@@ -49,7 +51,8 @@ internal abstract partial class Client(int order,string id,string name,Color col
             ?v.GetString():null;
 
     internal virtual void ReadTitles(ConversationTitles paths,Action<string,string,bool,string> put){}
-    internal virtual Func<long,long,List<(string Key,long Seconds)>>? CompletionReader=>null;
+    // Null result means that the source was busy. Do not advance its time window.
+    internal virtual Func<ConversationTitles,long,long,List<RecoveredEvent>?>? CompletionReader=>null;
 }
 
 internal static class Windows

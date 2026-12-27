@@ -60,7 +60,7 @@ internal sealed partial class Shell
     readonly ConversationTitles titles=new();
     bool resolving;
     long nextLookup,nextCompletionCheck;
-    long completionSince=DateTimeOffset.UtcNow.AddMinutes(-15).ToUnixTimeSeconds();
+    readonly Dictionary<Client,long> completionSince=[];
     async void PollInbox(){
         if(resolving)return;
         var old=Feed.Items.ToHashSet(ReferenceEqualityComparer.Instance);
@@ -70,13 +70,18 @@ internal sealed partial class Shell
             try{
                 nextCompletionCheck=Environment.TickCount64+3000;
                 long until=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-2;
-                foreach(var (app,state) in sources.ToArray()){
-                    if(state!=State.Configured || app.CompletionReader is not {} read)continue;
-                    var turns=await Task.Run(()=>read(completionSince,until));
+                foreach(var app in Client.All){
+                    if(app.CompletionReader is not {} read || !CanRecover(app))continue;
+                    long since=completionSince.GetValueOrDefault(app,until-86400);
+                    List<RecoveredEvent>? turns;
+                    try{turns=await Task.Run(()=>read(titles,since,until));}
+                    catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or DllNotFoundException or
+                         EntryPointNotFoundException or System.Text.Json.JsonException or InvalidDataException){continue;}
                     if(IsDisposed || Disposing)return;
+                    if(turns==null || !CanRecover(app))continue;
                     Feed.Recover(app,turns);
+                    if(Feed.Warning=="")completionSince[app]=until-900;
                 }
-                if(Feed.Warning=="")completionSince=until-30;
             }finally{resolving=false;}
         }
         var added=Feed.Items.Where(n=>!old.Contains(n)).ToArray();
@@ -84,7 +89,7 @@ internal sealed partial class Shell
             balloonTarget=Feed.Items.Find(n=>n.Client==target.Client && n.Key==target.Key);
         bool renamed=false;
         if(!test && (added.Length>0 || Environment.TickCount64>=nextLookup)){
-            var keys=Feed.Items.Where(n=>n.Key!="").Select(n=>(n.Client.Id,n.Key)).ToArray();
+            var keys=Feed.Items.Where(n=>!n.WindowOnly).Select(n=>(n.Client.Id,n.Key)).ToArray();
             if(keys.Length>0){
                 resolving=true;
                 try{
@@ -108,6 +113,8 @@ internal sealed partial class Shell
             DrawFeed();
         }
     }
+
+    bool CanRecover(Client app)=>app.HasHooks?sources.GetValueOrDefault(app)==State.Configured:Docks.ContainsKey(app);
 
     internal static Note[] ToAlert(IEnumerable<Note> batch,int mode)=>
         batch.Where(n=>n.Unread && n.Popup && mode!=2 && (mode==0 || n.Priority>0))
@@ -136,7 +143,7 @@ internal sealed partial class Shell
 
     // Both attached windows and clients started on demand arrive here after selection.
     async void FollowNote(Note note){
-        if(note.Kind=="attention" || note.Key==""){
+        if(note.WindowOnly){
             Feed.MarkRead(note);DrawFeed();return;
         }
         var app=note.Client;
@@ -258,7 +265,7 @@ internal sealed partial class Shell
                 Write(g,note.Detail,Caption,Muted,new Rectangle(S(143),y,w-S(157),S(22)),TextFormatFlags.Right);
             };
             tips.SetToolTip(b,b.AccessibleName+"\n"+(note.Detail==""?"":note.Detail+" · ")+
-                (note.Kind=="attention"?"点击切换到该客户端":"点击定位原对话"));
+                (note.WindowOnly?"点击切换到该客户端":"点击定位原对话"));
             rows.Controls.Add(b);
         }
         rows.ResumeLayout();
@@ -286,7 +293,8 @@ internal sealed partial class Shell
         }
         foreach(var app in Client.All){
             if(!app.HasHooks){
-                menu.Items.Add(app.Name+"    仅窗口请求关注").Enabled=false;
+                menu.Items.Add(app.Name+(app.CompletionReader==null?"    仅窗口请求关注":
+                    CanRecover(app)?"    任务结束、回复和窗口关注":"    接入窗口后接收提醒")).Enabled=false;
                 continue;
             }
             string path=Integration.Target(app);

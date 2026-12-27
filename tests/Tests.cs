@@ -188,21 +188,21 @@ if(Client.All.SingleOrDefault(c=>c.Id=="antigravity") is {} gravity){
 var recoveredPath=Path.Combine(root,"recovered");
 var recovered=new Feed(recoveredPath);
 long stamp0=new DateTimeOffset(now).ToUnixTimeSeconds();
-recovered.Recover(client,[(q.Item2,stamp0)]);
+recovered.Recover(client,[new(q.Item2,stamp0)]);
 Check(recovered.Items.Single().Unread && recovered.Items[0].Popup,"missing Stop recovered");
 recovered.MarkAllRead();
-recovered.Recover(client,[(q.Item2,stamp0)]);
+recovered.Recover(client,[new(q.Item2,stamp0)]);
 Check(!recovered.Items.Single().Unread,"polling same completion does not mark read card unread");
-recovered.Recover(client,[(q.Item2,stamp0+20)]);
+recovered.Recover(client,[new(q.Item2,stamp0+20)]);
 Check(recovered.Items.Single().Unread && !recovered.Items[0].Popup,"next completion updates in place");
 recovered.MarkAllRead();
 recovered.ClearRead();
 recovered=new Feed(recoveredPath);
-recovered.Recover(client,[(q.Item2,stamp0+20)]);
+recovered.Recover(client,[new(q.Item2,stamp0+20)]);
 Check(recovered.Items.Count==0,"cleared recovery stays cleared across restart");
 recovered.Add(client,"done",q.Item2,now.AddSeconds(50));
 recovered.MarkAllRead();
-recovered.Recover(client,[(q.Item2,stamp0+50)]);
+recovered.Recover(client,[new(q.Item2,stamp0+50)]);
 Check(!recovered.Items.Single().Unread,"hook and local metadata do not double count");
 Check(recovered.Items[0].DisplayName=="暂未获取对话名" && !recovered.Items[0].DisplayName.Contains('#'),"never present folder or identifier as title");
 var reduced=Directory.CreateDirectory(Path.Combine(root,"reduced")).FullName;
@@ -222,4 +222,47 @@ foreach(var app in Client.All.Where(c=>!c.HasHooks)){
     try{Integration.Target(app);throw new Exception("unexpected hook path");}
     catch(ArgumentException){Check(true,app.Name+" has no writable hook target");}
 }
+recovered.Recover(client,[new(q.Item2,stamp0+60,"error")]);
+Check(recovered.Items.Single().Kind=="error" && recovered.Items[0].Popup && recovered.Items[0].Unread,"failure recovery uses its own replay key and alerts");
+recovered.MarkAllRead();
+recovered.Recover(client,[new(q.Item2,stamp0+60,"error")]);
+Check(!recovered.Items.Single().Unread,"failure replay keeps read status");
+var rapidPath=Path.Combine(root,"rapid");
+var rapid=new Feed(rapidPath);
+rapid.Add(client,"done","hook",now);
+rapid.MarkAllRead();
+rapid.ClearRead();
+rapid=new Feed(rapidPath);
+rapid.Recover(client,[new("hook",stamp0)]);
+Check(rapid.Items.Count==0,"clear live card before first metadata poll remains cleared on restart");
+rapid.Recover(client,[new("turn",stamp0)]);
+rapid.MarkAllRead();
+rapid.Recover(client,[new("turn",stamp0+3)]);
+Check(rapid.Items.Single().Unread && !rapid.Items.Single().Popup,"distinct confirmed completion inside hook debounce survives");
+rapid.MarkAllRead();
+rapid.ClearRead();
+rapid.Recover(client,[new("turn",stamp0+2)]);
+Check(rapid.Items.Count==0,"clear also covers earlier metadata for the same key");
+if(Client.All.SingleOrDefault(c=>c.Id=="today") is {} today){
+    var windowPath=Path.Combine(root,"window-replies");
+    var local=new Feed(windowPath);
+    local.Recover(today,[new("main",stamp0,"reply"),new("task",stamp0+1)]);
+    var saved=new Feed(windowPath);
+    Check(saved.Items.Count==2 && saved.Items.All(n=>n.Unread && n.WindowOnly) &&
+        saved.Items[1].Title=="收到回复" && saved.Items[0].Title=="本轮已结束","window-only reply and task are distinct after restart");
+    saved.MarkAllRead();
+    saved.Recover(today,[new("main",stamp0+3,"reply")]);
+    Check(saved.Items.Single(n=>n.Key=="main").Unread,"Today consecutive user replies update within four seconds");
+    saved.MarkAllRead();
+    saved.ClearRead();
+    saved.Recover(today,Enumerable.Range(0,420).Select(i=>new RecoveredEvent("main",stamp0+10+i,"reply")));
+    saved.MarkAllRead();saved.ClearRead();
+    saved=new Feed(windowPath);
+    saved.Recover(today,Enumerable.Range(0,420).Select(i=>new RecoveredEvent("main",stamp0+10+i,"reply")));
+    Check(saved.Items.Count==0,"large same-chat burst stays cleared after restart");
+}
+CodexTests.Run(root,Check);
+ClaudeTests.Run(root,Check);
+AntigravityTests.Run(root,Check);
+TodayTests.Run(root,Check);
 Console.WriteLine("All notification tests passed");

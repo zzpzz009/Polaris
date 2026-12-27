@@ -1,0 +1,45 @@
+using Workspace;
+
+internal static class TodayTests
+{
+    internal static void Run(string root,Action<bool,string> check){
+        var client=Client.All.SingleOrDefault(x=>x.Id=="today");
+        if(client==null)return;
+        var read=client.CompletionReader!;
+        string home=Path.Combine(root,"today-fixture");
+        var paths=new ConversationTitles(home,home,home);
+        const long t=1798329000;
+        check(read(paths,t,t+1) is {Count:0},"Today missing logs");
+        string dir=Directory.CreateDirectory(Path.Combine(home,"Today CN","logs")).FullName;
+        string log=Path.Combine(dir,"client.ndjson");
+        const string task="""{"id":"canonical.ui.task_working_cycle","payload":{"surface":"task_chat","trigger_source":"server_working","conversation_ref":"conversation-1","diagnostic_session_id":"session-a","outcome":"completed","terminal_state":"completed","terminal_received_at_ms":1798329000999}}""";
+        const string reply="""{"id":"canonical.ui.main_reply_cycle","payload":{"surface":"main_chat","trigger_source":"local_user","conversation_ref":"conversation-1","diagnostic_session_id":"session-a","outcome":"completed","output_visible_at_ms":1798329001000}}""";
+        File.WriteAllLines(log,[
+            "{broken canonical.ui.",task.Replace("server_working","remote_or_server"),
+            task.Replace("terminal_received_at_ms","time"),task.Replace("task_chat","main_chat"),
+            task.Replace("completed","cancelled"),task.Replace("terminal_state","status"),
+            task.Replace("conversation-1",""),task.Replace("1798329000999","1798329000"),
+            reply.Replace("conversation-1","conversation-0"),reply.Replace("session-a"," "),
+            reply.Replace("local_user","remote_or_server"),reply.Replace("completed","superseded"),
+            reply.Replace("output_visible_at_ms","time"),reply.Replace("main_reply_cycle","send_failed")
+        ]);
+        check(read(paths,t,t+1) is {Count:0},"Today rejects invalid, incomplete, cancelled and remote cycles");
+        File.AppendAllText(log,task+"\n"+reply[..20]);
+        var done=new RecoveredEvent(ConversationTitles.Key(client.Id,"task_chat|session-a|conversation-1"),t);
+        var received=new RecoveredEvent(ConversationTitles.Key(client.Id,"main_chat|session-a|conversation-1"),t+1,"reply");
+        check(read(paths,t,t+1) is [var first] && first==done,"Today task terminal time and incomplete final line");
+        File.AppendAllText(log,reply[20..]+"\n");
+        check(read(paths,t+1,t+1) is [var second] && second==received,"Today local reply and inclusive time bounds");
+        File.Move(log,log+".seg.0001.ndjson");
+        File.WriteAllText(log,reply+"\n"+reply.Replace("session-a","session-b")+"\n");
+        var rotated=read(paths,t,t+1);
+        check(rotated is {Count:3} && rotated.Contains(done) && rotated.Contains(received)
+            && rotated.Select(e=>e.Key).Distinct().Count()==3,"Today rotation, duplicates and per-session keys");
+        File.WriteAllText(log,task+"\n");
+        check(read(paths,t,t+1) is {Count:2},"Today handles log truncation");
+        File.AppendAllText(log,task.Replace("conversation-1","conversation-3")+"\n"+new string('x',1_100_000)+"\n");
+        check(read(paths,t,t+1)?.Count==3,"Today does not lose a cycle followed by a large log burst");
+        using var locked=File.Open(log,FileMode.Open,FileAccess.Read,FileShare.None);
+        check(read(paths,t,t+1)==null,"Today retries on transient read failure");
+    }
+}
