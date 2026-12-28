@@ -72,9 +72,13 @@ internal static class Check
             Require(tab!=null && tab.Left>=right,"tab order or badge: "+label);
             right=tab!.Right;
         }
-        int tools=buttons.Single(b=>b.Text=="工具").Left;
-        Require(tools>right && tools<buttons.Single(b=>b.Text.StartsWith("中台")).Left,"tools position and caption drag area");
-        int x=(right+tools)/2;
+        var tools=buttons.Single(b=>b.Text=="工具");
+        var hub=buttons.Single(b=>b.Text.StartsWith("中台"));
+        var bell=buttons.Single(b=>b.Text.StartsWith("通知中心"));
+        int gap=hub.Left-tools.Right;
+        Require(tools.Left>right && gap>0 && gap<=bar.DeviceDpi*6/96 && Math.Abs(bell.Left-hub.Right-gap)<=2 &&
+            tools.Size==hub.Size && hub.Size==bell.Size && tools.Top==hub.Top && hub.Top==bell.Top,"header action group");
+        int x=(right+tools.Left)/2;
         var p=bar.PointToScreen(new Point(x,bar.Height/2));
         nint pos=(p.X&65535)|(p.Y<<16);
         Require(bar.PointToScreen(Point.Empty).Y==shell.Top,"extra title row");

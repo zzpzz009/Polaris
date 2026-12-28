@@ -34,15 +34,13 @@ internal sealed partial class Shell
     void UpdateHubTab(bool selected){
         var total=hubData.Pending.Count();
         hubTab.Text=total==0?"中台":"中台 "+total;
-        hubTab.Content=(g,b)=>Tab(g,b,null,total);
-        hubTab.BackColor=selected?Tint:Paper;
-        hubTab.ForeColor=selected?Accent:Ink;
-        hubTab.Border=selected?Mix(Color.White,Accent,40):null;
-        hubTab.Invalidate();
+        hubTab.Content=(g,b)=>DrawSegment(g,b,total);
+        SetSegment(hubTab,selected);
     }
     internal void ShowHub(long card=0){
         SelectTab(null);
         side.Visible=false;home.Visible=false;
+        SetSegment(notifications,false);
         if(hubHost==null){
             board=new HubBoard(RefreshHub,AnswerHub);
             hubHost=new(){Child=board.Frame(),Dock=DockStyle.Fill};

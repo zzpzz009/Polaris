@@ -268,11 +268,9 @@ internal sealed partial class Shell
         int important=unread.Count(n=>n.Priority>0);
         string count=unread.Count>0?"  "+unread.Count:"";
         notifications.Text="通知中心"+count;
-        notifications.BackColor=side.Visible?Tint:Paper;
-        notifications.ForeColor=side.Visible?Ink:Muted;
+        SetSegment(notifications,side.Visible);
         int unreadCount=unread.Count;
-        notifications.Content=(g,b)=>Tab(g,b,null,unreadCount);
-        notifications.Invalidate();
+        notifications.Content=(g,b)=>DrawSegment(g,b,unreadCount);
         tray.Text=$"Polaris {VersionLabel} · 未读 {unread.Count} · 重要 {important}";
         markAll.Enabled=unread.Count>0;
         var labels=new[]{"全部","未读 "+unread.Count,"重要 "+important};

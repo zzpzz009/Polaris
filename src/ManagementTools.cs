@@ -8,19 +8,15 @@ internal sealed partial class Shell
 
     void SetupTools(){
         toolsButton=ActionButton("工具",Paper,Ink,ShowToolMenu);
-        toolsButton.Content=(g,b)=>{
-            bool compact=b.Width<S(80);
-            Write(g,"\uE90F",Symbols,Accent,compact?b.ClientRectangle:new(S(7),0,S(20),b.Height),TextFormatFlags.HorizontalCenter);
-            if(compact)return;
-            Write(g,"工具",Body,Ink,new(S(31),0,S(34),b.Height),TextFormatFlags.HorizontalCenter);
-            Write(g,"\uE70D",CaptionGlyph,Muted,new(S(67),0,S(16),b.Height),TextFormatFlags.HorizontalCenter);
-        };
+        toolsButton.Content=(g,b)=>DrawSegment(g,b);
         nav.Controls.Add(toolsButton);
         tips.SetToolTip(toolsButton,"工具 · CC Switch 和 Antigravity Manager");
     }
 
     void ShowToolMenu(){
         var menu=ToolsMenu();
+        SetSegment(toolsButton,true);
+        menu.Closed+=(_,_)=>SetSegment(toolsButton,false);
         menu.Closed+=(_,e)=>BeginInvoke(()=>{
             menu.Dispose();
             if(e.CloseReason==ToolStripDropDownCloseReason.Keyboard)ReturnClientFocus(toolsButton);

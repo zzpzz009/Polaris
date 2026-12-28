@@ -47,7 +47,7 @@ internal sealed partial class Shell
     {
         internal Action<Graphics,FluentButton>? Content;
         internal string Symbol="";
-        internal Color? Border;
+        internal Color? Border,Canvas;
         internal int Radius=7;
         internal bool CloseButton;
         bool hover,down;
@@ -59,7 +59,7 @@ internal sealed partial class Shell
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;
             g.SmoothingMode=SmoothingMode.AntiAlias;
-            g.Clear(Parent?.BackColor??Color.White);
+            g.Clear(Canvas??Parent?.BackColor??Color.White);
             float scale=DeviceDpi/96f;
             var fill=Enabled && (hover||down)?Mix(BackColor,BackColor==Accent?Ink:Accent,down?17:8):BackColor;
             if(CloseButton && hover)fill=Color.FromArgb(196,43,28);
@@ -102,22 +102,17 @@ internal sealed partial class Shell
         }
     }
 
-    void Tab(Graphics g,FluentButton b,Client? app,int count){
-        Color accent=app?.Color??Accent;
+    void Tab(Graphics g,FluentButton b,Client app,int count){
+        Color accent=app.Color;
         int y=(b.Height-S(20))/2;
-        bool hub=b==hubTab;
-        var text=app?.Name??(hub?"中台":"通知中心");
-        var font=app==null?Body:ClientFont;
+        var text=app.Name;
+        var font=ClientFont;
         int extra=count==0?0:S(32);
         int labelWidth=Math.Min(b.Width-S(32)-extra,TextRenderer.MeasureText(g,text,font,Size.Empty,TextFormatFlags.NoPadding).Width+S(2));
-        bool iconOnly=app==null && b.Width<S(hub?80:100);
-        if(iconOnly)labelWidth=0;
-        int iconSpace=S(iconOnly?20:28);
+        int iconSpace=S(28);
         int x=(b.Width-iconSpace-labelWidth-extra)/2;
-        if(hub)DrawHubIcon(g,x,y,S(20));
-        else if(app==null)Write(g,"\uEA8F",Symbols,Accent,new Rectangle(x,0,S(20),b.Height));
-        else Mark(g,app,x,y,S(20),Docks.ContainsKey(app));
-        if(!iconOnly)Write(g,text,font,b.ForeColor,new Rectangle(x+iconSpace,0,labelWidth,b.Height));
+        Mark(g,app,x,y,S(20),Docks.ContainsKey(app));
+        Write(g,text,font,b.ForeColor,new Rectangle(x+iconSpace,0,labelWidth,b.Height));
         if(count>0){
             var badge=new Rectangle(x+iconSpace+S(7)+labelWidth,y,S(25),S(20));
             Box(g,badge,S(10),accent);

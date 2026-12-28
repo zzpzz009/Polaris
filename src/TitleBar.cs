@@ -8,6 +8,8 @@ internal sealed partial class Shell
     const int WM_NCCALCSIZE=0x83, WM_NCHITTEST=0x84, WM_PRINT=0x317, PRF_NONCLIENT=2;
     const int HTTRANSPARENT=-1, HTCLIENT=1, HTCAPTION=2, HTTOP=12, HTTOPLEFT=13, HTTOPRIGHT=14;
     static readonly Font CaptionGlyph=new("Segoe Fluent Icons",8);
+    static readonly Color GroupFill=Color.FromArgb(234,240,249);
+    static readonly Font BadgeFont=new("Segoe UI",8,FontStyle.Bold);
     FluentButton minimize=null!,maximize=null!,close=null!;
 
     // Let Windows handle dragging, double-click and the system menu on empty space.
@@ -20,6 +22,8 @@ internal sealed partial class Shell
     }
 
     void SetUpCaption(){
+        nav.Paint+=PaintActionGroup;
+        SetSegment(toolsButton,false);
         FluentButton ControlButton(string name,string symbol,Action action){
             var button=ActionButton(name,Paper,Ink,action,symbol);
             button.Cursor=Cursors.Default;
@@ -37,18 +41,51 @@ internal sealed partial class Shell
         close.CloseButton=true;
     }
 
+    void PaintActionGroup(object? sender,PaintEventArgs e){
+        if(notifications.Right<=toolsButton.Left)return;
+        var g=e.Graphics;
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var bounds=Rectangle.FromLTRB(toolsButton.Left,toolsButton.Top,notifications.Right,notifications.Bottom);
+        bounds.Inflate(S(3),S(3));
+        Box(g,bounds,S(10),GroupFill,Line);
+        using var pen=new Pen(Mix(GroupFill,Muted,20));
+        foreach(var b in new[]{hubTab,notifications}){
+            int x=b.Left-S(2);
+            g.DrawLine(pen,x,b.Top+S(9),x,b.Bottom-S(9));
+        }
+    }
+
+    static void SetSegment(FluentButton button,bool active){
+        button.Canvas=GroupFill;
+        button.BackColor=active?Color.White:GroupFill;
+        button.Border=active?Mix(Color.White,Accent,40):null;
+        button.Invalidate();
+    }
+
+    void DrawSegment(Graphics g,FluentButton b,int count=0){
+        int size=S(20),x=(b.Width-size)/2;
+        if(count>0)x-=S(count>99?8:count>=10?5:3);
+        if(b==hubTab)DrawHubIcon(g,x,(b.Height-size)/2,size);
+        else Write(g,b==toolsButton?"\uE90F":"\uEA8F",Symbols,Accent,new(x,0,size,b.Height),TextFormatFlags.HorizontalCenter);
+        if(count<=0)return;
+        int width=S(count>99?24:count>9?19:16);
+        var badge=new Rectangle(b.Width-width-S(2),S(2),width,S(16));
+        Box(g,badge,S(8),Accent);
+        Write(g,count>99?"99+":count.ToString(),BadgeFont,Color.White,badge,TextFormatFlags.HorizontalCenter);
+    }
+
     void ArrangeTabs(FluentButton brand,int width){
         const int step=147;
         bool logoOnly=width<1000;
         int drag=logoOnly?22:36;
         int right=width-3*CaptionWidth-12;
-        int hubWidth=width>=1100?104:62;
-        int toolsWidth=width>=1100?94:44;
-        int bell=right-207-drag-hubWidth-toolsWidth>=tabs.Count*step+132?132:68;
-        Place(notifications,right-bell,7,bell,38);
-        Place(hubTab,right-bell-hubWidth,7,hubWidth-4,38);
-        Place(toolsButton,right-bell-hubWidth-toolsWidth,7,toolsWidth-4,38);
-        bool compact=right-bell-hubWidth-toolsWidth-207-drag<tabs.Count*135;
+        const int segment=50,gap=4;
+        int left=right-3*segment-2*gap;
+        Place(toolsButton,left,9,segment,34);
+        Place(hubTab,left+segment+gap,9,segment,34);
+        Place(notifications,right-segment,9,segment,34);
+        nav.Invalidate();
+        bool compact=left-207-drag<tabs.Count*135;
         Place(brand,8,4,logoOnly?46:compact?119:177,44);
         if(tabs.Count==0)return;
         int x=S(logoOnly?68:compact?142:207),space=toolsButton.Left-x-S(drag);
