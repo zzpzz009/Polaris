@@ -64,5 +64,28 @@ internal static class TodayTests
         check(client.Running(paths,now+3) is {Count:0},"Today timed-out cycle disappears");
         File.AppendAllLines(log,[start.Replace("cycle-a","cycle-c"),start.Replace("presentation_sla_started","send_failed")]);
         check(client.Running(paths,now+4) is {Count:0},"Today failed send clears running state");
+
+        const string update="""{"id":"desktop_notification_delivery","time":1798420061775,"payload":{"stage":"dropped","reason":"presence"}}""";
+        long at=1798420061;
+        File.AppendAllLines(log,[update.Replace("dropped","received"),update.Replace("presence","duplicate"),
+            update.Replace("dropped","presentation_shown"),update.Replace("presence","muted"),
+            update.Replace("1798420061775","1798420061"),update.Replace("1798420061775","null")]);
+        check(read(paths,at,at+1) is {Count:0},"Today ignores native displays, mere receipts, malformed and other drops");
+        File.AppendAllLines(log,[update,update]);
+        var missed=read(paths,at,at+1);
+        check(missed is [{Kind:"update",Seconds:1798420061}] && client.Running(paths,at+1) is [],
+            "Today recovers a single presence drop without inventing a running task");
+        var feed=new Feed(Path.Combine(home,"updates"));
+        var liveAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-4;
+        feed.Recover(client,[missed!.Single() with {Seconds=liveAt-600}]);
+        check(feed.Display() is [{Kind:"update",WindowOnly:true,Popup:false}],"Today old updates stay silent");
+        var current=new RecoveredEvent(missed!.Single().Key,liveAt,"update");
+        feed.MarkAllRead();
+        feed.Recover(client,[current]);
+        check(feed.Display() is [{Kind:"update",Unread:true,Popup:true}],"Today fresh updates alert on one existing card");
+        feed.MarkAllRead();
+        feed=new Feed(Path.Combine(home,"updates"));
+        feed.Recover(client,[current]);
+        check(feed.Display() is [{Kind:"update",Unread:false}],"Today delivery replay does not re-alert after restart");
     }
 }

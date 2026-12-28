@@ -12,13 +12,13 @@ internal sealed record Note(Client Client,string Kind,string Key,DateTime Time)
     internal bool Popup=true;
     internal bool Background;
     internal bool WindowOnly=>Key=="" || !Client.HasHooks;
-    internal string DisplayName=>Conversation!=""?Conversation:WindowOnly?Client.Name:"暂未获取对话名";
+    internal string DisplayName=>Kind=="update"?Client.Name+" · 消息更新":Conversation!=""?Conversation:WindowOnly?Client.Name:"暂未获取对话名";
     internal string Detail=>Conversation!="" || WindowOnly?Project:(Project+" #"+Key[..Math.Min(6,Key.Length)]).Trim();
     internal int Priority=>Kind switch{
         "permission" or "input"=>2,"error" or "attention"=>1,_=>0};
     internal string Title=>Kind switch{
         "done"=>"本轮已结束","input"=>"等待输入","error"=>"执行异常",
-        "running"=>"执行中","reply"=>"收到回复","permission"=>"等待授权",_=>"客户端请求关注"};
+        "running"=>"执行中","reply"=>"收到回复","update"=>"收到新消息","permission"=>"等待授权",_=>"客户端请求关注"};
 }
 
 internal sealed class Feed
@@ -86,7 +86,7 @@ internal sealed class Feed
         missingAdapter=false;
         var p=text.Split('|');
         if(p.Length is not (3 or 4) || p[0].Length is 0 or >64 || !p[0].All(char.IsAsciiLetterOrDigit) ||
-            p[1] is not ("done" or "reply" or "error" or "permission" or "input" or "attention") ||
+            p[1] is not ("done" or "reply" or "update" or "error" or "permission" or "input" or "attention") ||
             (p[1]!="attention" && p[2]=="") || p[2].Length>64 ||
             p[2].Any(c=>!char.IsAsciiLetterOrDigit(c) && c!='-' && c!='_'))return null;
         string project=p.Length==4 ? Utf8.GetString(Convert.FromBase64String(p[3])) : "";
@@ -178,6 +178,8 @@ internal sealed class Feed
             string id=ReplayId(client,kind,key,seconds);
             if(seen.Contains(id) || cleared.GetValueOrDefault(ConversationTitles.Key(client.Id,key))>=seconds)continue;
             var note=new Note(client,kind,key,DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime);
+            // Keep missed message updates in the list without popping yesterday's messages on attach.
+            if(kind=="update")note.Popup=seconds>=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-120;
             if(Accept(note,out _,confirmed:true))Remember(id);
         }
         Save();

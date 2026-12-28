@@ -63,6 +63,11 @@ internal sealed partial class Shell:Form
             stage.Controls.Add(panel);
         }
         notifications=ActionButton("通知中心",Paper,Ink,()=>{side.Visible=!side.Visible;Arrange();DrawFeed();});
+        // A mouse toggle otherwise leaves keyboard input and IME on the toolbar button.
+        // Keep keyboard activation focused on the button for tab navigation.
+        notifications.MouseClick+=(_,e)=>{
+            if(e.Button==MouseButtons.Left)ReturnClientFocus(notifications);
+        };
         nav.Controls.Add(notifications);
         SetupHub();
         tips.SetToolTip(notifications,"通知中心");
@@ -99,7 +104,8 @@ internal sealed partial class Shell:Form
             Arrange();LayoutContent();SelectTab(null);DrawFeed();
             if(!test){
                 tray.Visible=true;
-                tray.Click+=(_,_)=>ShowInbox();
+                tray.ContextMenuStrip=NotificationMenu(true);
+                tray.MouseClick+=(_,e)=>{if(e.Button==MouseButtons.Left)ShowInbox();};
                 tray.BalloonTipClicked+=(_,_)=>{ShowInbox();if(balloonTarget is Note n && Feed.Visible(n) && Feed.Items.Contains(n))OpenNote(n);};
                 shellMessage=RegisterWindowMessage("SHELLHOOK");
                 RegisterShellHookWindow(Handle);
@@ -117,7 +123,7 @@ internal sealed partial class Shell:Form
                 MessageBox.Show(this,"仍有客户端没有恢复。请在客户端响应后再次点分离或关闭。","AI Workspace");
             }else{
                 if(!test)DeregisterShellHookWindow(Handle);
-                hubStop.Cancel();tray.Dispose();timer.Dispose();tips.Dispose();
+                hubStop.Cancel();tray.ContextMenuStrip?.Dispose();tray.Dispose();timer.Dispose();tips.Dispose();
             }
         };
     }
@@ -130,6 +136,10 @@ internal sealed partial class Shell:Form
         stage.SetBounds(0,top,w-sw-(sw>0?1:0),height);
     }
     internal nint Slot(Client app)=>slots[app].Handle;
+    void ReturnClientFocus(Control source){
+        if(source.Focused && active is {NativeSurface:false} app && slots[app].Visible &&
+            Docks.TryGetValue(app,out var dock))dock.FocusClient();
+    }
     internal string StatusText=>status.Text;
     void FitSurfaces(){
         foreach(var app in Client.All)if(app.NativeSurface)Fit(app);
@@ -206,12 +216,12 @@ internal sealed partial class Shell:Form
         var wins=Windows.Find().Where(w=>w.App==app).ToList();
         if(wins.Count==1){OpenWindow(wins[0].Win);return;}
         if(wins.Count>1){
-            var menu=new ContextMenuStrip();
+            var menu=PopupMenu();
             foreach(var (hwnd,_) in wins){
 
 
                 var title=Windows.Title(hwnd);
-                menu.Items.Add(title.Length>65?title[..65]+"…":title,null,(_,_)=>{
+                MenuItem(menu,title,"\uE8A7",()=>{
                     if(Windows.Find().Contains((hwnd,app)))OpenWindow(hwnd);
                 });
             }

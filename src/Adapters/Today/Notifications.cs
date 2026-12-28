@@ -11,7 +11,7 @@ internal sealed partial class TodayClient
     internal override Func<ConversationTitles,long,long,List<RecoveredEvent>?> CompletionReader=>Completions;
 
     List<RecoveredEvent>? Completions(ConversationTitles paths,long since,long until){
-        lock(logsRead)return ReadCycles(paths,since,until)?.Where(e=>e.Kind is "reply" or "done")
+        lock(logsRead)return ReadCycles(paths,since,until)?.Where(e=>e.Kind is "reply" or "done" or "update")
             .Select(e=>new RecoveredEvent(e.Key,e.Millis/1000,e.Kind)).Distinct().OrderBy(e=>e.Seconds).ToList();
     }
 
@@ -68,7 +68,8 @@ internal sealed partial class TodayClient
 
     void ReadRecords(TextReader lines,List<Cycle> rows){
         while(lines.ReadLine() is string line){
-            if(!line.Contains("canonical.ui.",StringComparison.Ordinal) || line.Length>262144)continue;
+            if(line.Length>262144 || (!line.Contains("canonical.ui.",StringComparison.Ordinal)
+                && !line.Contains("desktop_notification_delivery",StringComparison.Ordinal)))continue;
             try{
                 using var doc=JsonDocument.Parse(line);
                 if(ParseCycle(doc.RootElement) is {} item)rows.Add(item);
@@ -78,7 +79,15 @@ internal sealed partial class TodayClient
 
     Cycle? ParseCycle(JsonElement root){
         var id=Field(root,"id");
-        if(id==null || !root.TryGetProperty("payload",out var p))return null;
+        if(id==null || !root.TryGetProperty("payload",out var p) || p.ValueKind!=JsonValueKind.Object)return null;
+        // Today suppresses native delivery when it considers the user present. This event
+        // carries no conversation ID, so keep one app-level card and never infer task success.
+        if(id=="desktop_notification_delivery"){
+            if(Field(p,"stage")!="dropped" || Field(p,"reason")!="presence"
+                || !root.TryGetProperty("time",out var timestamp) || timestamp.ValueKind!=JsonValueKind.Number
+                || !timestamp.TryGetInt64(out long at) || at is <1000000000000 or >9999999999999)return null;
+            return new(ConversationTitles.Key(Id,"desktop-notification"),at,"update");
+        }
         bool failed=id=="canonical.ui.send_failed";
         var surface=failed?"main_chat":Field(p,"surface");
         bool task=surface=="task_chat";

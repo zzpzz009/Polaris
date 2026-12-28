@@ -163,7 +163,7 @@ internal sealed partial class Shell
         var lead=show[0];
         balloonTarget=show.Length==1?lead:null;
         string title=$"{lead.Client.Name} · {lead.Title}";
-        string text=lead.DisplayName+(show.Length==1?"":$"\n另有 {show.Length-1} 条提醒");
+        string text=(lead.Kind=="update"?"点击打开 "+lead.Client.Name:lead.DisplayName)+(show.Length==1?"":$"\n另有 {show.Length-1} 条提醒");
         tray.ShowBalloonTip(4500,title,text,lead.Priority>0?ToolTipIcon.Warning:ToolTipIcon.Info);
     }
 
@@ -339,7 +339,7 @@ internal sealed partial class Shell
             var color=running?source:note.Kind=="error"?Red:note.Priority>0?Amber:Color.FromArgb(21,113,83);
             string symbol=note.Kind switch{
                 "permission"=>"\uE72E","input"=>"\uE70F","error"=>"\uE783","done"=>"\uE73E",
-                "reply"=>"\uE8BD",_=>"\uEA8F"};
+                "reply"=>"\uE8BD","update"=>"\uE715",_=>"\uEA8F"};
             void Preview(Graphics g,Size card){
                 int w=card.Width;
                 Mark(g,note.Client,S(14),S(12),S(18));
@@ -378,47 +378,54 @@ internal sealed partial class Shell
     }
 
     void Configure(){
-        RefreshSources();
-        var menu=new ContextMenuStrip();
+        var menu=NotificationMenu(false);
+        menu.Closed+=(_,e)=>BeginInvoke(()=>{
+            menu.Dispose();
+            if(e.CloseReason==ToolStripDropDownCloseReason.Keyboard)ReturnClientFocus(settings);
+        });
+        menu.Show(settings,new Point(0,0),ToolStripDropDownDirection.AboveRight);
+    }
+
+    void PopulateSettings(ContextMenuStrip menu){
         var available=sources.Keys.Where(app=>sources[app]==State.NotConfigured &&
             !File.Exists(Integration.Backup(Integration.Target(app)))).ToArray();
         if(available.Length>1){
-            menu.Items.Add($"启用全部可用来源（{available.Length}）",null,(_,_)=>ChangeSources(available,false));
+            MenuItem(menu,$"启用全部可用来源（{available.Length}）","\uE8FB",()=>ChangeSources(available,false));
             menu.Items.Add(new ToolStripSeparator());
         }
         foreach(var app in Client.All){
-            if(!app.HasHooks){
-                menu.Items.Add(app.Name+(app.CompletionReader==null?"    仅窗口请求关注":
-                    CanRecover(app)?"    任务结束、回复和窗口关注":"    接入窗口后接收提醒")).Enabled=false;
-                continue;
-            }
-            string path=Integration.Target(app);
-            var state=sources[app];
-            string label=state switch{
+            var state=sources.GetValueOrDefault(app);
+            bool ready=CanRecover(app);
+            string label=!app.HasHooks?(ready?"已接入":"未接入"):state switch{
                 State.Configured=>"已配置",State.Partial=>"命令不匹配",State.Disabled=>"钩子已禁用",
                 State.Missing=>"配置文件缺失",State.Unavailable=>"配置不可用",_=>"未接入"};
+            var item=MenuItem(menu,app.Name,client:app,badge:label,ready:ready);
+            var sub=PopupMenu();
+            item.DropDown=sub;
+            item.Disposed+=(_,_)=>sub.Dispose();
             var last=Feed.Items.FirstOrDefault(n=>n.Client==app && !n.Background && n.Kind!="attention");
-            var item=new ToolStripMenuItem($"{app.Name}    {label}");
-            item.DropDownItems.Add(last==null?"列表中无事件记录":"最近保留 "+last.Time.ToString("MM/dd HH:mm:ss")).Enabled=false;
-            bool backup=File.Exists(Integration.Backup(path));
+            MenuItem(sub,last==null?"列表中无事件记录":"最近保留 "+last.Time.ToString("MM/dd HH:mm:ss"),"\uE823");
+            if(!app.HasHooks){
+                MenuItem(sub,app.CompletionReader==null?"仅窗口请求关注":
+                    ready?"消息更新、任务结束、回复和窗口关注":"接入窗口后接收提醒","\uE946");
+                continue;
+            }
+            bool backup=File.Exists(Integration.Backup(Integration.Target(app)));
             if(backup || state==State.NotConfigured)
-                item.DropDownItems.Add(backup?"撤销本次接入":"启用提醒",null,(_,_)=>ChangeSources([app],backup));
+                MenuItem(sub,backup?"撤销本次接入":"启用提醒",backup?"\uE7A7":"\uEA8F",()=>ChangeSources([app],backup));
             if(state==State.Configured && app.ReviewHint!="")
-                item.DropDownItems.Add(app.ReviewHint).Enabled=false;
-            menu.Items.Add(item);
+                MenuItem(sub,app.ReviewHint,"\uE946");
         }
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("发送本机测试弹窗",null,(_,_)=>{
+        MenuItem(menu,"发送本机测试弹窗","\uE7ED",()=>{
             balloonTarget=null;
             tray.ShowBalloonTip(4000,"工作台通知测试","仅测试系统弹窗，未触发客户端任务。",ToolTipIcon.Info);
         });
-        menu.Items.Add("清除已读记录",null,(_,_)=>{Feed.ClearRead();DrawFeed();}).Enabled=Feed.Items.Any(n=>!n.Unread);
-        menu.Items.Add("导出配置示例与说明",null,(_,_)=>{
+        MenuItem(menu,"清除已读记录","\uE74D",()=>{Feed.ClearRead();DrawFeed();}).Enabled=Feed.Items.Any(n=>!n.Unread && Feed.Visible(n));
+        MenuItem(menu,"导出配置示例与说明","\uE74E",()=>{
             try{Process.Start(new ProcessStartInfo(Export()){UseShellExecute=true});}
             catch(Exception e){status.Text=e.Message;}
         });
-        menu.Closed+=(_,_)=>BeginInvoke(()=>menu.Dispose());
-        menu.Show(settings,new Point(0,0),ToolStripDropDownDirection.AboveRight);
     }
 
     void ChangeSources(Client[] apps,bool undo){

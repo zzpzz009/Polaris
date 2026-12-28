@@ -13,6 +13,34 @@ internal static class Check
             else foreach(var child in Buttons(c))yield return child;
         }
     }
+    static void CheckMenus(Shell shell,string dir){
+        void Capture(ToolStrip menu,string name){
+            Require(menu.Visible && menu.Width>200 && menu.Height>40,name+" bounds");
+            using var image=new Bitmap(menu.Width,menu.Height);
+            menu.DrawToBitmap(image,menu.ClientRectangle);
+            image.Save(Path.Combine(dir,name+".png"));
+        }
+        foreach(bool tray in new[]{false,true}){
+            using var menu=shell.NotificationMenu(tray);
+            menu.Show(shell,new Point(60,80));Pump();
+            var items=menu.Items.OfType<ToolStripMenuItem>().ToArray();
+            Require(items.Any(i=>i.Text=="打开通知中心")==tray,"tray commands");
+            Require(items.Count(i=>i.HasDropDownItems)==Client.All.Length,"source submenus");
+            var source=items.First(i=>i.HasDropDownItems);
+            source.Select();source.ShowDropDown();Pump();
+            Capture(menu,tray?"tray-menu":"settings-menu");
+            Capture(source.DropDown,"source-menu");
+            menu.Close();Pump();
+            menu.Show(shell,new Point(60,80));Pump();
+            Require(menu.Items.OfType<ToolStripMenuItem>().Count()==items.Length,"menu reopened");
+            menu.Close();Pump();
+        }
+        var updates=shell.Feed.Items.Where(n=>n.Client.Id=="today")
+            .Select(n=>new Note(n.Client,"update","update",DateTime.Now)).ToArray();
+        Require(Shell.ToAlert(updates,0).Length==updates.Length && Shell.ToAlert(updates,1).Length==0 &&
+            Shell.ToAlert(updates,2).Length==0,"Today respects popup preference");
+    }
+
     static void CheckLayout(Shell shell,bool attached){
         var bar=Buttons(shell).Single(b=>b.Text=="Polaris").Parent!;
         var buttons=bar.Controls.OfType<Button>().ToArray();
@@ -287,6 +315,8 @@ internal static class Check
                     using var snapshot=new Bitmap(shell.Width,shell.Height);
                     shell.DrawToBitmap(snapshot,new Rectangle(Point.Empty,snapshot.Size));
                     snapshot.Save(Path.Combine(dir,"notifications.png"));
+                    CheckMenus(shell,dir);
+                    output.WriteLine("Notification, source and tray menus / Today popup modes PASS");
                     var normal=shell.Size;
                     shell.Size=shell.MinimumSize;Pump();
                     CheckLayout(shell,true);
