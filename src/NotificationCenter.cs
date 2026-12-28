@@ -256,7 +256,7 @@ internal sealed partial class Shell
     }
 
     void Spin(Graphics g,Color color,Rectangle circle){
-        using var track=new Pen(Mix(Color.White,color,22),S(2));
+        using var track=new Pen(Mix(Color.White,color,30),S(2));
         using var arc=new Pen(color,S(2)){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round};
         g.DrawEllipse(track,circle);
         g.DrawArc(arc,circle,(int)(Environment.TickCount64%1000)*0.36f,105);
@@ -325,10 +325,12 @@ internal sealed partial class Shell
             string when=note.Time.ToString(note.Time.Date==DateTime.Today?"HH:mm:ss":"MM/dd HH:mm");
             Color source=note.Client.Color;
             bool running=note.Kind=="running";
-            var b=ActionButton("",note.Unread || running?Mix(Color.White,source,5):Color.White,Ink,null,border:true);
+            bool highlighted=note.Unread || running;
+            var b=ActionButton("",highlighted?Mix(Color.White,source,9):Color.White,Ink,null,border:true);
+            b.HoverAccent=source;
             if(running)spinners.Add(b);
             b.Radius=10;
-            b.Border=note.Unread || running?Mix(Color.White,source,32):Line;
+            b.Border=Mix(Color.White,source,highlighted?42:18);
             b.AccessibleName=$"{note.Client.Name} · {note.DisplayName} · {note.Title} · {when}";
             const int width=CardWidth;
             var titleFont=note.Unread || running?Strong:Body;

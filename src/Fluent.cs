@@ -47,7 +47,7 @@ internal sealed partial class Shell
     {
         internal Action<Graphics,FluentButton>? Content;
         internal string Symbol="";
-        internal Color? Border,Canvas;
+        internal Color? Border,Canvas,HoverAccent;
         internal int Radius=7;
         internal bool CloseButton;
         bool hover,down;
@@ -61,9 +61,10 @@ internal sealed partial class Shell
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.Clear(Canvas??Parent?.BackColor??Color.White);
             float scale=DeviceDpi/96f;
-            var fill=Enabled && (hover||down)?Mix(BackColor,BackColor==Accent?Ink:Accent,down?17:8):BackColor;
+            var accent=HoverAccent??Accent;
+            var fill=Enabled && (hover||down)?Mix(BackColor,BackColor==accent?Ink:accent,down?17:8):BackColor;
             if(CloseButton && hover)fill=Color.FromArgb(196,43,28);
-            Box(g,ClientRectangle,Radius*scale,fill,hover && Border.HasValue?Mix(Border.Value,Accent,42):Border);
+            Box(g,ClientRectangle,Radius*scale,fill,hover && Border.HasValue?Mix(Border.Value,accent,42):Border);
             if(Content!=null)Content(g,this);
             else{
                 var color=Enabled?ForeColor:Color.FromArgb(146,157,174);

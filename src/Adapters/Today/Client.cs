@@ -3,7 +3,7 @@ using Microsoft.Win32;
 
 namespace Workspace;
 
-internal sealed partial class TodayClient():Client(40,"today","Today",Color.FromArgb(0,125,116))
+internal sealed partial class TodayClient():Client(40,"today","Today",Color.FromArgb(0,119,82))
 {
     const string Uninstall=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\23fbbc54-735e-5753-a1fb-1d2e3089594e";
     internal override bool AlignContent=>true;

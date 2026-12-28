@@ -1,6 +1,6 @@
 namespace Workspace;
 
-internal sealed partial class CodexClient():Client(10,"codex","Codex",Color.FromArgb(43,108,214))
+internal sealed partial class CodexClient():Client(10,"codex","Codex",Color.FromArgb(27,99,211))
 {
     const string AppId="OpenAI.Codex_2p2nqsd0c76g0!App";
     internal override bool NativeSurface=>true;
