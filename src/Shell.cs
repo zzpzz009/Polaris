@@ -139,7 +139,7 @@ internal sealed partial class Shell:Form
     }
     internal nint Slot(Client app)=>slots[app].Handle;
     void ReturnClientFocus(Control source){
-        if(source.Focused && active is {NativeSurface:false} app && slots[app].Visible &&
+        if(source.Focused && Windows.GetForegroundWindow()==Handle && active is {} app && slots[app].Visible &&
             Docks.TryGetValue(app,out var dock))dock.FocusClient();
     }
     internal string StatusText=>status.Text;

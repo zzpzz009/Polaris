@@ -13,7 +13,7 @@ internal sealed class Dock
     const uint Parent = 1, Root = 2, Owner = 4;
 
     readonly uint pid, thread;
-    // Codex 的透明区域依赖桌面合成。保留顶层绘制，仅关联外壳并跟随面板。
+    // 顶层窗口保留桌面合成和自己的输入焦点，仅关联外壳并跟随面板。
     readonly bool nativeSurface, alignContent;
     readonly string? renderLayerClass;
     IntPtr host, owner;
@@ -22,6 +22,7 @@ internal sealed class Dock
     bool suppressShadow;
     int originalCorner;
     bool cornerSaved;
+    Rectangle? appliedClip;
     uint style, exStyle;
     Placement placement;
 
@@ -138,14 +139,6 @@ internal sealed class Dock
         }
         if (!GetWindowRect(host, out var panel) || panel.Right <= panel.Left || panel.Bottom <= panel.Top) return;
         if (Windows.IsZoomed(Window) || Windows.IsIconic(Window)) ShowWindow(Window, 9);
-        if (!GetWindowRect(Window, out var current)) throw Failed("读取原生窗口");
-        var size=new Size(panel.Right-panel.Left,panel.Bottom-panel.Top);
-        if (!shown || current.Left!=panel.Left || current.Top!=panel.Top ||
-            current.Right!=panel.Right || current.Bottom!=panel.Bottom)
-        {
-            if (!SetWindowPos(Window,0,panel.Left,panel.Top,size.Width,size.Height,
-                NoActivate | NoZOrder | Show)) throw Failed("同步原生窗口");
-        }
         // Codex 会在切换状态时重新建立边框，按实际状态补回无投影样式。
         if (cornerSaved && DwmGetWindowAttribute(Window,CornerPreference,out int corner,4)==0 && corner!=SquareCorners)
         {
@@ -159,6 +152,48 @@ internal sealed class Dock
             if (!SetWindowPos(Window,0,0,0,0,0,NoMoveSize|NoZOrder|NoActivate|FrameChanged))
                 throw Failed("更改原生边框");
         }
+        if (!GetWindowRect(Window, out var current)) throw Failed("读取原生窗口");
+        var target=panel;
+        if(alignContent)ExpandForFrame(ref target,current);
+        if (!shown || current.Left!=target.Left || current.Top!=target.Top ||
+            current.Right!=target.Right || current.Bottom!=target.Bottom)
+        {
+            if (!SetWindowPos(Window,0,target.Left,target.Top,target.Right-target.Left,target.Bottom-target.Top,
+                NoActivate | NoZOrder | Show)) throw Failed("同步原生窗口");
+        }
+        if(alignContent){
+            var clip=new Rectangle(panel.Left-target.Left,panel.Top-target.Top,panel.Right-panel.Left,panel.Bottom-panel.Top);
+            if(clip.Location==Point.Empty && panel.Right==target.Right && panel.Bottom==target.Bottom)ClearClip();
+            else ClipContent(clip);
+        }
+    }
+
+    void ExpandForFrame(ref Rect area,Rect bounds){
+        Point origin=default;
+        if(!GetClientRect(Window,out var client) || !ClientToScreen(Window,ref origin))return;
+        area.Left+=bounds.Left-origin.X;
+        area.Top+=bounds.Top-origin.Y;
+        area.Right+=bounds.Right-origin.X-client.Right;
+        area.Bottom+=bounds.Bottom-origin.Y-client.Bottom;
+    }
+
+    // Owned windows, unlike child windows, are not clipped to the panel by Windows.
+    void ClipContent(Rectangle rect){
+        if(appliedClip==rect)return;
+        if(appliedClip==null && GetWindowRgnBox(Window,out _)!=0)return;
+        var region=CreateRectRgn(rect.Left,rect.Top,rect.Right,rect.Bottom);
+        if(region==0)throw Failed("创建内容区域");
+        if(SetWindowRgn(Window,region,true)==0){
+            DeleteObject(region);
+            throw Failed("裁剪原生边框");
+        }
+        appliedClip=rect; // Windows owns the region after success.
+    }
+
+    void ClearClip(){
+        if(appliedClip==null)return;
+        if(SetWindowRgn(Window,0,true)==0)throw Failed("恢复原生显示区域");
+        appliedClip=null;
     }
 
     void Resize(uint flags)
@@ -169,21 +204,9 @@ internal sealed class Dock
         {
             if (!GetClientRect(host, out Rect area)) throw Failed("读取面板尺寸");
             if (area.Right <= 0 || area.Bottom <= 0 || !Alive) return;
-            int x=0, y=0, width=area.Right, height=area.Bottom;
-            // Antigravity 的自绘边框仍占用窗口空间。仅把非客户区移到面板外。
             if (alignContent && (flags & FrameChanged)==0 && !Windows.IsZoomed(Window) &&
-                GetWindowRect(Window,out var bounds) && GetClientRect(Window,out var content))
-            {
-                Point origin=default;
-                if (ClientToScreen(Window,ref origin))
-                {
-                    x=bounds.Left-origin.X;
-                    y=bounds.Top-origin.Y;
-                    width+=bounds.Right-bounds.Left-content.Right;
-                    height+=bounds.Bottom-bounds.Top-content.Bottom;
-                }
-            }
-            if (!SetWindowPos(Window, 0, x, y, width, height, flags | NoActivate | NoZOrder))
+                GetWindowRect(Window,out var bounds))ExpandForFrame(ref area,bounds);
+            if (!SetWindowPos(Window, 0, area.Left, area.Top, area.Right-area.Left, area.Bottom-area.Top, flags | NoActivate | NoZOrder))
                 throw Failed("调整窗口尺寸");
         }
         finally
@@ -207,6 +230,7 @@ internal sealed class Dock
         if (IsHungAppWindow(Window)) throw new InvalidOperationException("客户端无响应，请稍后重试恢复。");
         if (nativeSurface)
         {
+            ClearClip();
             if (cornerSaved) DwmSetWindowAttribute(Window,CornerPreference,ref originalCorner,4);
             Write(Style,style & ~(Maximized|Minimized));
             if(suppressShadow){
@@ -270,6 +294,10 @@ internal sealed class Dock
     }
 
     const string User32 = "user32.dll";
+    [DllImport(User32)] static extern int GetWindowRgnBox(nint window,out Rect bounds);
+    [DllImport(User32,SetLastError=true)] static extern int SetWindowRgn(nint window,nint region,bool redraw);
+    [DllImport("gdi32",SetLastError=true)] static extern nint CreateRectRgn(int left,int top,int right,int bottom);
+    [DllImport("gdi32")] static extern bool DeleteObject(nint handle);
     [DllImport(User32,CharSet=CharSet.Unicode,ExactSpelling=true)]
     internal static extern nint FindWindowExW(nint parent,nint after,string cls,string? text);
     [DllImport(User32)] static extern int MapWindowPoints(nint from,nint to,ref Point point,uint count);

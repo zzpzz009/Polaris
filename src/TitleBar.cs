@@ -37,6 +37,18 @@ internal sealed partial class Shell
         minimize=ControlButton("最小化","\uE921",()=>WindowState=FormWindowState.Minimized);
         maximize=ControlButton("最大化","\uE922",()=>WindowState=WindowState==FormWindowState.Maximized
             ?FormWindowState.Normal:FormWindowState.Maximized);
+        maximize.MouseClick+=(_,e)=>{
+            if(e.Button==MouseButtons.Left)ReturnClientFocus(maximize);
+        };
+        // Windows restores focus to the last toolbar button after minimizing.
+        bool minimized=false;
+        Resize+=(_,_)=>{
+            bool restored=minimized && WindowState!=FormWindowState.Minimized;
+            minimized=WindowState==FormWindowState.Minimized;
+            if(restored)BeginInvoke(()=>{
+                if(ActiveControl is FluentButton button && button.Parent==nav)ReturnClientFocus(button);
+            });
+        };
         close=ControlButton("关闭","\uE8BB",Close);
         close.CloseButton=true;
     }

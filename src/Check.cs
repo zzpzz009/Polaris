@@ -5,6 +5,7 @@ internal static class Check
 {
     [DllImport("user32")] static extern nint GetWindow(nint hwnd, uint cmd);
     [DllImport("user32")] static extern bool GetWindowRect(nint h,out Rectangle r);
+    [DllImport("user32")] static extern int GetWindowRgnBox(nint h,out Rectangle r);
     [DllImport("user32")] static extern uint GetWindowLongW(nint h,int n);
     [DllImport("user32")] static extern nint SendMessageW(nint h,int message,nint w,nint l);
     static IEnumerable<Button> Buttons(Control parent){
@@ -142,7 +143,12 @@ internal static class Check
                 Pump(60);
             }
         }
-        return new Rectangle(origin.X,origin.Y,origin.X+content.Width,origin.Y+content.Height);
+        var client=new Rectangle(origin.X,origin.Y,origin.X+content.Width,origin.Y+content.Height);
+        if(app.NativeSurface && GetWindowRect(win,out var outer) && outer!=client){
+            Require(GetWindowRgnBox(win,out var clip)==2 && clip.X+outer.X==client.X && clip.Y+outer.Y==client.Y &&
+                clip.Width+outer.X==client.Width && clip.Height+outer.Y==client.Height,app.Name+" frame outside host");
+        }
+        return client;
     }
     static void Pump(int ms=180){
         var watch=Stopwatch.StartNew();
@@ -240,6 +246,8 @@ internal static class Check
                 foreach(var (app,win) in targets){
                     Require(shell.Attach(app,win),app.Name+" attach failed: "+shell.StatusText);
                     Pump();
+                    if(app.Id=="antigravity")Require(GetWindow(win,4)==shell.Handle &&
+                        (GetWindowLongW(win,-16)&0x40000000)==0,"Antigravity must keep native input focus");
                     Require(app.NativeSurface?GetWindow(win,4)==shell.Handle:Windows.GetParent(win)==shell.Slot(app),"wrong parent or owner");
                     if(app.NativeSurface)Require((GetWindowLongW(win,-16)&0x40000000)==0,app.Name+" must retain top-level composition");
                     if(app.NativeSurface)Require((GetWindowLongW(win,-16)&0xCF0000)==0,app.Name+" frame");
