@@ -54,11 +54,11 @@ internal sealed partial class Shell
     }
 
     const int TabTop=8,TabHeight=36,GroupInset=3;
-    internal Rectangle ActionGroupBounds=>new(toolsButton.Left-S(GroupInset),S(TabTop),
-        notifications.Right-toolsButton.Left+2*S(GroupInset),S(TabHeight));
+    internal Rectangle ActionGroupBounds=>new(projectTab.Left-S(GroupInset),S(TabTop),
+        notifications.Right-projectTab.Left+2*S(GroupInset),S(TabHeight));
 
     void PaintActionGroup(object? sender,PaintEventArgs e){
-        if(notifications.Right<=toolsButton.Left)return;
+        if(notifications.Right<=projectTab.Left)return;
         var g=e.Graphics;
         var state=g.Save();
         // Match the native clipping of the client tab buttons at the outer edge.
@@ -66,7 +66,7 @@ internal sealed partial class Shell
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Box(g,ActionGroupBounds,S(10),GroupFill,Line);
         using var pen=new Pen(Mix(GroupFill,Muted,20));
-        foreach(var b in new[]{hubTab,notifications}){
+        foreach(var b in new[]{toolsButton,hubTab,notifications}){
             int x=b.Left-S(2);
             g.DrawLine(pen,x,b.Top+S(9),x,b.Bottom-S(9));
         }
@@ -84,7 +84,8 @@ internal sealed partial class Shell
         int size=S(20),x=(b.Width-size)/2;
         if(count>0)x-=S(count>99?8:count>=10?5:3);
         if(b==hubTab)DrawHubIcon(g,x,(b.Height-size)/2,size);
-        else Write(g,b==toolsButton?"\uE90F":"\uEA8F",Symbols,Accent,new(x,0,size,b.Height),TextFormatFlags.HorizontalCenter);
+        else Write(g,b==projectTab?ProjectSymbol:b==toolsButton?"\uE90F":"\uEA8F",Symbols,Accent,
+            new(x,0,size,b.Height),TextFormatFlags.HorizontalCenter);
         if(count<=0)return;
         int width=S(count>99?24:count>9?19:16);
         var badge=new Rectangle(b.Width-width-S(2),S(2),width,S(16));
@@ -94,20 +95,21 @@ internal sealed partial class Shell
 
     void ArrangeTabs(FluentButton brand,int width){
         const int step=147;
-        bool logoOnly=width<1000;
-        int drag=logoOnly?22:36;
+        bool logoOnly=width<1030;
+        int drag=logoOnly?14:36;
         int right=width-3*CaptionWidth-12;
-        const int segment=50,gap=4;
-        int left=right-3*segment-2*gap;
+        int segment=logoOnly?40:50,gap=4;
+        int left=right-4*segment-3*gap;
         int top=S(TabTop)+S(GroupInset),height=S(TabHeight)-2*S(GroupInset);
-        toolsButton.SetBounds(S(left),top,S(segment),height);
-        hubTab.SetBounds(S(left+segment+gap),top,S(segment),height);
+        projectTab.SetBounds(S(left),top,S(segment),height);
+        toolsButton.SetBounds(S(left+segment+gap),top,S(segment),height);
+        hubTab.SetBounds(S(right-2*segment-gap),top,S(segment),height);
         notifications.SetBounds(S(right-segment),top,S(segment),height);
         nav.Invalidate();
         bool compact=left-207-drag<tabs.Count*135;
         Place(brand,8,4,logoOnly?46:compact?119:177,44);
         if(tabs.Count==0)return;
-        int x=S(logoOnly?68:compact?142:207),space=toolsButton.Left-x-S(drag);
+        int x=S(logoOnly?68:compact?142:207),space=projectTab.Left-x-S(drag);
         // Keep equal tab widths when possible. In narrow windows distribute the
         // spare room evenly after reserving the measured name of each client.
         int[]? names=null;

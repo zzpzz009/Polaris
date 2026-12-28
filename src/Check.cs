@@ -74,13 +74,14 @@ internal static class Check
             Require(tab!.Top==shell.ActionGroupBounds.Top && tab.Bottom==shell.ActionGroupBounds.Bottom,"header group vertical alignment");
             right=tab!.Right;
         }
+        var projects=buttons.Single(b=>b.Text.StartsWith("项目中心"));
         var tools=buttons.Single(b=>b.Text=="工具");
         var hub=buttons.Single(b=>b.Text.StartsWith("中台"));
         var bell=buttons.Single(b=>b.Text.StartsWith("通知中心"));
         int gap=hub.Left-tools.Right;
-        Require(tools.Left>right && gap>0 && gap<=bar.DeviceDpi*6/96 && Math.Abs(bell.Left-hub.Right-gap)<=2 &&
+        Require(projects.Left>right && projects.Size==tools.Size && projects.Top==tools.Top && Math.Abs(tools.Left-projects.Right-gap)<=2 && gap>0 && gap<=bar.DeviceDpi*6/96 && Math.Abs(bell.Left-hub.Right-gap)<=2 &&
             tools.Size==hub.Size && hub.Size==bell.Size && tools.Top==hub.Top && hub.Top==bell.Top,"header action group");
-        int x=(right+tools.Left)/2;
+        int x=(right+projects.Left)/2;
         var p=bar.PointToScreen(new Point(x,bar.Height/2));
         nint pos=(p.X&65535)|(p.Y<<16);
         Require(bar.PointToScreen(Point.Empty).Y==shell.Top,"extra title row");
@@ -158,6 +159,7 @@ internal static class Check
     internal static int Run(string[] args){
         if(args is ["--sample",var folder,var id] && Guid.TryParseExact(folder,"N",out _))
             return Alerts.Receive(["--notify",id],Path.Combine(AppContext.BaseDirectory,"checks","smoke",folder));
+        if(args is ["--project-test" or "--project-live"])return Shell.CheckProjects(args[0]=="--project-live");
         if(args is ["--hub-test" or "--hub-live"])return Shell.CheckHub(args[0]=="--hub-live");
         if(args is ["--fixture"]){
             using var form=new Form{Text="Workspace · 测试窗口",Size=new Size(604,431)};
