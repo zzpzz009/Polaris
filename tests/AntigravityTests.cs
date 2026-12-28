@@ -39,6 +39,21 @@ internal static class AntigravityTests
             INSERT INTO conversation_summaries VALUES('{id}',4,'','',0,'CASCADE_RUN_STATUS_IDLE',0,0,1,
                 '2026-01-02 00:01:00.1234567+00:00','2026-01-02 00:00:00+00:00');
             """);
+        const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static;
+        var resolve=client.GetType().GetMethod("ProjectFor",flags)!;
+        var match=client.GetType().GetMethod("MatchesProject",flags)!;
+        Guid? Project(string chat)=>(Guid?)resolve.Invoke(null,[paths,ConversationTitles.Key(client.Id,chat)]);
+        bool Matches(string url)=>(bool)match.Invoke(null,[url,Guid.Parse(parent)])!;
+        check(Project(id)==null,"Antigravity old index without project column is safe");
+        FixtureDb.Execute(db,$"ALTER TABLE conversation_summaries ADD COLUMN project_id TEXT; UPDATE conversation_summaries SET project_id='{parent}'");
+        check(Project(id)==Guid.Parse(parent) && Project(parent)==null,"Antigravity resolves only the requested conversation's project");
+        string prefix="http://127.0.0.1:3167/";
+        check(Matches(prefix+"?project="+parent) && !Matches(prefix+"?project="+id) &&
+            !Matches(prefix+"c/"+id+"?project="+parent) && !Matches(prefix+"?project="+parent+"&prompt=foo") &&
+            !Matches("https://example.org/?project="+parent),"Antigravity requires an exact local project anchor");
+        FixtureDb.Execute(db,$"INSERT INTO conversation_summaries(conversation_id,project_id) VALUES('{id}','{id}')");
+        check(Project(id)==null,"Antigravity refuses conflicting project mappings");
+        FixtureDb.Execute(db,$"DELETE FROM conversation_summaries WHERE project_id='{id}'");
         const string reply="""{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-01-02T00:00:00Z"}""";
         long at=new DateTimeOffset(2026,1,2,0,0,0,TimeSpan.Zero).ToUnixTimeSeconds();
         File.WriteAllText(log,reply+"\n");
