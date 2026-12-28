@@ -1,0 +1,82 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Workspace;
+
+internal record ProjectFeed(int Schema,long Start,long End,long Generated,long Next,bool Stopped,ProjectItem[] Projects);
+internal record ProjectItem(string Id,string Name,string Goal,string Status,string NextStep,long Cut,
+    int Rounds,int Files,int Errors,int Missing,int Codex,int Claude,string Note,long ReviewDue,
+    ProjectChange[] Changes,ProjectIssue[] Issues,ProjectReview[] Reviews,ProjectRecord[] Records);
+internal record ProjectRecord(string Title,string Body);
+internal record ProjectChange(long Time,string Kind,string Title,string Body);
+internal record ProjectIssue(string Id,string Title,string Body,string Evidence,long Time);
+internal record ProjectReview(string Id,long Time,string Title,string State,string Model,int Calls,double Seconds,
+    long Input,long Cached,long Output,string Summary,string Diff,string Evidence);
+internal record ProjectFeedback(long Trial,string Project,string Subject,string Title,string Choice,string Note,long Time);
+internal record ProjectSnapshot(ProjectFeed Feed,ProjectFeedback[] History,string Fingerprint);
+
+internal sealed class ProjectStore(string home)
+{
+    internal static readonly string[] Choices=["判断正确","已知，无需提醒","判断错误","遗漏重要事项","需要进一步调查"];
+    static readonly JsonSerializerOptions Options=new(){
+        PropertyNamingPolicy=JsonNamingPolicy.CamelCase,RespectNullableAnnotations=true,
+        RespectRequiredConstructorParameters=true,MaxDepth=12};
+    internal string Source=>Path.Combine(home,"project-source.txt");
+    internal string Feedback=>Path.Combine(home,"project-feedback.json");
+    static byte[] Read(string file,int max=6*1024*1024){
+        using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+        if(stream.Length>max)throw new InvalidDataException();
+        var bytes=new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+    static bool Unique<T>(T[] items,Func<T,string> key) where T:class =>
+        items.All(i=>i!=null && key(i).Length is >0 and <=96) &&
+        items.Select(key).Distinct().Count()==items.Length;
+    internal static ProjectFeed Decode(byte[] bytes){
+        var f=JsonSerializer.Deserialize<ProjectFeed>(bytes,Options) ?? throw new InvalidDataException();
+        static bool Stamp(long time)=>time>=0 && time<253402214400;
+        if(f.Schema!=1 || !Stamp(f.End) || f.Start<=0 || f.Start>=f.End || !Stamp(f.Next) || !Stamp(f.Generated)
+            || f.Projects.Length is <1 or >100 || !Unique(f.Projects,p=>p.Id))throw new InvalidDataException();
+        foreach(var p in f.Projects){
+            if(!Stamp(p.Cut) || !Stamp(p.ReviewDue) || p.Rounds<0 || p.Files<0 || p.Missing<0 ||
+                !Unique(p.Issues,i=>i.Id) || !Unique(p.Reviews,r=>r.Id) ||
+                p.Changes.Any(x=>x==null||!Stamp(x.Time)) || p.Records.Any(x=>x==null) ||
+                p.Issues.Any(x=>!Stamp(x.Time)) || p.Reviews.Any(x=>!Stamp(x.Time)))
+                throw new InvalidDataException();
+        }
+        return f;
+    }
+    internal ProjectSnapshot? Load(){
+        if(!File.Exists(Source))return null;
+        string path=Encoding.UTF8.GetString(Read(Source,4096)).TrimStart('\uFEFF').Trim();
+        if(!Path.IsPathFullyQualified(path) || !char.IsAsciiLetter(path[0]) || path[1]!=':' ||
+           new DriveInfo(path[..1]).DriveType!=DriveType.Fixed || !path.EndsWith(".json",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException();
+        byte[] source=Read(path);
+        byte[] log=File.Exists(Feedback)?Read(Feedback):"[]"u8.ToArray();
+        var feedback=JsonSerializer.Deserialize<ProjectFeedback[]>(log,Options) ?? throw new InvalidDataException();
+        if(feedback.Any(x=>x==null || !Choices.Contains(x.Choice) || x.Time<=0 || x.Time>=253402214400))
+            throw new InvalidDataException();
+        return new(Decode(source),feedback,Convert.ToHexString(SHA256.HashData(source))+Convert.ToHexString(SHA256.HashData(log)));
+    }
+    // A user judgment is attached to one observation. Never update the source or a project file.
+    internal void Save(ProjectSnapshot snapshot,ProjectFeedback entry){
+        if(!Choices.Contains(entry.Choice) || entry.Trial!=snapshot.Feed.Start ||
+            !snapshot.Feed.Projects.Any(p=>p.Id==entry.Project) || entry.Note.Length>500 ||
+            (entry.Choice==Choices[3] && string.IsNullOrWhiteSpace(entry.Note)))throw new ArgumentException();
+        using var guard=new FileStream(Feedback+".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);
+        if(Load()?.Fingerprint!=snapshot.Fingerprint)throw new InvalidOperationException("数据已刷新");
+        byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(snapshot.History.Append(entry),Options);
+        if(bytes.Length>6*1024*1024)throw new IOException();
+        var temp=Feedback+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                file.Write(bytes);
+                file.Flush(true);
+            }
+            File.Move(temp,Feedback,true);
+        }finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+}

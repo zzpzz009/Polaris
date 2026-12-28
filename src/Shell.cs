@@ -70,6 +70,7 @@ internal sealed partial class Shell:Form
             if(e.Button==MouseButtons.Left)ReturnClientFocus(notifications);
         };
         nav.Controls.Add(notifications);
+        SetupProjects();
         SetupTools();
         SetupHub();
         tips.SetToolTip(notifications,"通知中心");
@@ -116,6 +117,9 @@ internal sealed partial class Shell:Form
             }
         };
         FormClosing+=(_,e)=>{
+            if(e.CloseReason!=CloseReason.WindowsShutDown && projectPage?.Saving==true){
+                e.Cancel=true;status.Text="保存反馈期间已取消本次关闭，请核对结果后再次关闭工作台";return;
+            }
             CancelNavigation();
             timer.Stop();
             foreach(var app in Docks.Keys.ToArray())Release(app);
@@ -151,6 +155,8 @@ internal sealed partial class Shell:Form
         catch(Exception ex){status.Text=ex.Message;}
     }
     internal void SelectTab(Client? app){
+        if(projectHost!=null)projectHost.Visible=false;
+        SetSegment(projectTab,false);
         if(hubHost!=null)hubHost.Visible=false;
         UpdateHubTab(false);
         CancelNavigation();
@@ -186,7 +192,11 @@ internal sealed partial class Shell:Form
     }
     internal void Release(Client app){
         if(!Docks.TryGetValue(app,out var dock))return;
-        try{dock.Restore();Docks.Remove(app);SelectTab(active==app?null:active);}
+        try{
+            dock.Restore();Docks.Remove(app);
+            if(projectHost?.Visible==true){bottom.Invalidate();DrawFeed();}
+            else SelectTab(active==app?null:active);
+        }
         catch(Exception e){status.Text=e.Message;}
     }
     void AttachOpen(){
@@ -245,6 +255,7 @@ internal sealed partial class Shell:Form
             else if(Windows.Find().Any(x=>x.App==w))Open(w,pendingNote);
         }
         PollInbox();
+        if(!test && Environment.TickCount64>=nextProjectCheck)RefreshProjects(false);
         if(DateTime.UtcNow>=hubDue && File.Exists(HubClient.TargetFile))RefreshHub();
     }
     static string Export(){
