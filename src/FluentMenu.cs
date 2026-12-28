@@ -47,6 +47,7 @@ internal sealed partial class Shell
             if(hover)Box(g,new(0,D(2),Width,Height-D(4)),D(7),Tint);
             var icon=new Rectangle(D(11),0,D(21),Height);
             if(client!=null)shell.Mark(g,client,D(12),(Height-D(19))/2,D(19));
+            else if(Image is {} image)g.DrawImage(image,D(12),(Height-D(19))/2,D(19),D(19));
             else Write(g,glyph,Symbols,hover?Accent:Muted,icon,TextFormatFlags.HorizontalCenter);
             int end=Width-D(11);
             if(HasDropDownItems){
@@ -80,18 +81,21 @@ internal sealed partial class Shell
 
     internal ContextMenuStrip NotificationMenu(bool fromTray){
         var menu=PopupMenu();
+        // AboveRight measures the menu before Opening. Only the reusable tray menu
+        // needs to rebuild its contents at opening time.
+        if(!fromTray){
+            RefreshSources();
+            PopulateSettings(menu);
+            return menu;
+        }
         menu.Opening+=(_,e)=>{
             while(menu.Items.Count>0)menu.Items[0].Dispose();
             RefreshSources();
-            if(fromTray){
-                MenuItem(menu,"打开通知中心","\uEA8F",ShowInbox);
-                menu.Items.Add(new ToolStripSeparator());
-            }
+            MenuItem(menu,"打开通知中心","\uEA8F",ShowInbox);
+            menu.Items.Add(new ToolStripSeparator());
             PopulateSettings(menu);
-            if(fromTray){
-                menu.Items.Add(new ToolStripSeparator());
-                MenuItem(menu,"退出工作台","\uE7E8",Close);
-            }
+            menu.Items.Add(new ToolStripSeparator());
+            MenuItem(menu,"退出工作台","\uE7E8",Close);
             e.Cancel=false;
         };
         return menu;

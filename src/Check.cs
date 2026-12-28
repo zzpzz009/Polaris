@@ -22,7 +22,14 @@ internal static class Check
         }
         foreach(bool tray in new[]{false,true}){
             using var menu=shell.NotificationMenu(tray);
-            menu.Show(shell,new Point(60,80));Pump();
+            if(tray)menu.Show(shell,new Point(60,80));
+            else shell.ShowSettingsMenu(menu);
+            Pump();
+            if(!tray){
+                var button=Buttons(shell).Single(b=>b.Text.StartsWith("通知设置"));
+                var anchor=button.PointToScreen(Point.Empty);
+                Require(menu.Left==anchor.X && menu.Bottom<anchor.Y,"settings must open above its button");
+            }
             var items=menu.Items.OfType<ToolStripMenuItem>().ToArray();
             Require(items.Any(i=>i.Text=="打开通知中心")==tray,"tray commands");
             Require(items.Count(i=>i.HasDropDownItems)==Client.All.Length,"source submenus");
@@ -34,6 +41,12 @@ internal static class Check
             menu.Show(shell,new Point(60,80));Pump();
             Require(menu.Items.OfType<ToolStripMenuItem>().Count()==items.Length,"menu reopened");
             menu.Close();Pump();
+        }
+        using(var tools=shell.ToolsMenu()){
+            tools.Show(shell,new Point(40,70));Pump();
+            Require(tools.Items.OfType<ToolStripMenuItem>().Select(i=>i.Text).SequenceEqual(["CC Switch","Antigravity Manager"]),"management tools");
+            Capture(tools,"tools-menu");
+            tools.Close();Pump();
         }
         var updates=shell.Feed.Items.Where(n=>n.Client.Id=="today")
             .Select(n=>new Note(n.Client,"update","update",DateTime.Now)).ToArray();
@@ -59,9 +72,9 @@ internal static class Check
             Require(tab!=null && tab.Left>=right,"tab order or badge: "+label);
             right=tab!.Right;
         }
-        int bell=buttons.Single(b=>b.Text.StartsWith("中台")).Left;
-        Require(bell>right,"no caption drag area");
-        int x=(right+bell)/2;
+        int tools=buttons.Single(b=>b.Text=="工具").Left;
+        Require(tools>right && tools<buttons.Single(b=>b.Text.StartsWith("中台")).Left,"tools position and caption drag area");
+        int x=(right+tools)/2;
         var p=bar.PointToScreen(new Point(x,bar.Height/2));
         nint pos=(p.X&65535)|(p.Y<<16);
         Require(bar.PointToScreen(Point.Empty).Y==shell.Top,"extra title row");

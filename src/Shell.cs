@@ -43,6 +43,7 @@ internal sealed partial class Shell:Form
         var brand=ActionButton("Polaris",Paper,Ink,()=>SelectTab(null));
         brand.Content=(g,b)=>{
             g.DrawIcon(Icon!,new Rectangle(S(8),S(7),S(30),S(30)));
+            if(b.Width<S(100))return;
             bool stacked=b.Width<S(150);
             Write(g,"Polaris",BrandFont,Ink,new Rectangle(S(46),0,S(72),stacked?S(28):b.Height));
             Write(g,VersionLabel,Caption,Muted,stacked?new Rectangle(S(47),S(25),S(70),S(17)):
@@ -69,6 +70,7 @@ internal sealed partial class Shell:Form
             if(e.Button==MouseButtons.Left)ReturnClientFocus(notifications);
         };
         nav.Controls.Add(notifications);
+        SetupTools();
         SetupHub();
         tips.SetToolTip(notifications,"通知中心");
         SetUpCaption();

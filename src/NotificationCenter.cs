@@ -383,8 +383,11 @@ internal sealed partial class Shell
             menu.Dispose();
             if(e.CloseReason==ToolStripDropDownCloseReason.Keyboard)ReturnClientFocus(settings);
         });
-        menu.Show(settings,new Point(0,0),ToolStripDropDownDirection.AboveRight);
+        ShowSettingsMenu(menu);
     }
+
+    internal void ShowSettingsMenu(ContextMenuStrip menu)=>
+        menu.Show(settings,new Point(0,-S(6)),ToolStripDropDownDirection.AboveRight);
 
     void PopulateSettings(ContextMenuStrip menu){
         var available=sources.Keys.Where(app=>sources[app]==State.NotConfigured &&

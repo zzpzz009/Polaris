@@ -38,16 +38,20 @@ internal sealed partial class Shell
     }
 
     void ArrangeTabs(FluentButton brand,int width){
-        const int drag=36,step=147;
+        const int step=147;
+        bool logoOnly=width<1000;
+        int drag=logoOnly?22:36;
         int right=width-3*CaptionWidth-12;
         int hubWidth=width>=1100?104:62;
-        int bell=right-207-drag-hubWidth>=tabs.Count*step+132?132:68;
+        int toolsWidth=width>=1100?94:44;
+        int bell=right-207-drag-hubWidth-toolsWidth>=tabs.Count*step+132?132:68;
         Place(notifications,right-bell,7,bell,38);
         Place(hubTab,right-bell-hubWidth,7,hubWidth-4,38);
-        bool compact=right-bell-hubWidth-207-drag<tabs.Count*135;
-        Place(brand,8,4,compact?119:177,44);
+        Place(toolsButton,right-bell-hubWidth-toolsWidth,7,toolsWidth-4,38);
+        bool compact=right-bell-hubWidth-toolsWidth-207-drag<tabs.Count*135;
+        Place(brand,8,4,logoOnly?46:compact?119:177,44);
         if(tabs.Count==0)return;
-        int x=S(compact?142:207),space=hubTab.Left-x-S(drag);
+        int x=S(logoOnly?68:compact?142:207),space=toolsButton.Left-x-S(drag);
         // Keep equal tab widths when possible. In narrow windows distribute the
         // spare room evenly after reserving the measured name of each client.
         int[]? names=null;
