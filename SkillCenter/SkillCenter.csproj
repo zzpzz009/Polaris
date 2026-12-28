@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <NuGetAudit>false</NuGetAudit>
+    <ApplicationIcon>../src/Polaris.ico</ApplicationIcon>
+    <Product>技能管理中心</Product>
+    <Version>0.1.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="YamlDotNet">
+      <HintPath>vendor/YamlDotNet.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <None Update="vendor/YamlDotNet.LICENSE.txt" Link="YamlDotNet.LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="SkillCenter.Tests" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+</Project>

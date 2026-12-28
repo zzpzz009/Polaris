@@ -13,3 +13,8 @@ if($LASTEXITCODE){exit $LASTEXITCODE}
 $app=Get-Item (Join-Path $output 'AIWorkspace.exe')
 if($app.VersionInfo.ProductVersion -ne $version){throw 'Unexpected application version'}
 Write-Host "Polaris v$version  $($app.FullName)"
+
+$center=Join-Path $output 'SkillCenter'
+dotnet publish (Join-Path $PSScriptRoot 'SkillCenter/SkillCenter.csproj') -c Release --no-self-contained -o $center -p:NuGetAudit=false -p:UseSharedCompilation=false --source $PSScriptRoot
+if($LASTEXITCODE){exit $LASTEXITCODE}
+if(!(Test-Path -LiteralPath (Join-Path $center 'SkillCenter.exe') -PathType Leaf)){throw 'Missing SkillCenter.exe'}
