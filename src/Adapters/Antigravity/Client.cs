@@ -9,6 +9,7 @@ internal sealed partial class AntigravityClient():Client(30,"antigravity","Antig
     // Cross-process child focus can accept raw keys while losing Chinese composition.
     internal override bool NativeSurface=>true;
     internal override bool AlignContent=>true;
+    internal override string RenderLayerClass=>"Intermediate D3D Window";
     internal override bool Matches(string path)=>path.Equals(Executable,StringComparison.OrdinalIgnoreCase);
     internal override void Launch()=>Process.Start(new ProcessStartInfo(Executable){UseShellExecute=true});
 }

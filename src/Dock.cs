@@ -18,6 +18,8 @@ internal sealed class Dock
     readonly string? renderLayerClass;
     IntPtr host, owner;
     const int CornerPreference=33, SquareCorners=1;
+    const int SystemBackdropType=38, NoBackdrop=1;
+    int? originalBackdrop;
     const int NcRenderingEnabled=1, NcRenderingPolicy=2, FollowStyle=0, DisableRendering=1;
     bool suppressShadow;
     int originalCorner;
@@ -165,6 +167,7 @@ internal sealed class Dock
             var clip=new Rectangle(panel.Left-target.Left,panel.Top-target.Top,panel.Right-panel.Left,panel.Bottom-panel.Top);
             if(clip.Location==Point.Empty && panel.Right==target.Right && panel.Bottom==target.Bottom)ClearClip();
             else ClipContent(clip);
+            FitRenderLayer();
         }
     }
 
@@ -188,12 +191,22 @@ internal sealed class Dock
             throw Failed("裁剪原生边框");
         }
         appliedClip=rect; // Windows owns the region after success.
+        // Antigravity's system backdrop remains visible outside the clipped content.
+        if(originalBackdrop==null && DwmGetWindowAttribute(Window,SystemBackdropType,out int backdrop,4)==0 &&
+            backdrop!=NoBackdrop){
+            int none=NoBackdrop;
+            if(DwmSetWindowAttribute(Window,SystemBackdropType,ref none,4)==0)originalBackdrop=backdrop;
+        }
     }
 
     void ClearClip(){
         if(appliedClip==null)return;
         if(SetWindowRgn(Window,0,true)==0)throw Failed("恢复原生显示区域");
         appliedClip=null;
+        if(originalBackdrop is int backdrop){
+            DwmSetWindowAttribute(Window,SystemBackdropType,ref backdrop,4);
+            originalBackdrop=null;
+        }
     }
 
     void Resize(uint flags)
