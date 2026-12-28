@@ -70,6 +70,7 @@ internal static class Check
             var label=(attached?"●  ":"")+app.Name+(count==0?"":"  "+count);
             var tab=buttons.SingleOrDefault(b=>b.Text==label);
             Require(tab!=null && tab.Left>=right,"tab order or badge: "+label);
+            Require(tab!.Top==shell.ActionGroupBounds.Top && tab.Bottom==shell.ActionGroupBounds.Bottom,"header group vertical alignment");
             right=tab!.Right;
         }
         var tools=buttons.Single(b=>b.Text=="工具");

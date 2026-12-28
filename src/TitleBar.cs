@@ -41,18 +41,24 @@ internal sealed partial class Shell
         close.CloseButton=true;
     }
 
+    const int TabTop=8,TabHeight=36,GroupInset=3;
+    internal Rectangle ActionGroupBounds=>new(toolsButton.Left-S(GroupInset),S(TabTop),
+        notifications.Right-toolsButton.Left+2*S(GroupInset),S(TabHeight));
+
     void PaintActionGroup(object? sender,PaintEventArgs e){
         if(notifications.Right<=toolsButton.Left)return;
         var g=e.Graphics;
+        var state=g.Save();
+        // Match the native clipping of the client tab buttons at the outer edge.
+        g.IntersectClip(ActionGroupBounds);
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        var bounds=Rectangle.FromLTRB(toolsButton.Left,toolsButton.Top,notifications.Right,notifications.Bottom);
-        bounds.Inflate(S(3),S(3));
-        Box(g,bounds,S(10),GroupFill,Line);
+        Box(g,ActionGroupBounds,S(10),GroupFill,Line);
         using var pen=new Pen(Mix(GroupFill,Muted,20));
         foreach(var b in new[]{hubTab,notifications}){
             int x=b.Left-S(2);
             g.DrawLine(pen,x,b.Top+S(9),x,b.Bottom-S(9));
         }
+        g.Restore(state);
     }
 
     static void SetSegment(FluentButton button,bool active){
@@ -81,9 +87,10 @@ internal sealed partial class Shell
         int right=width-3*CaptionWidth-12;
         const int segment=50,gap=4;
         int left=right-3*segment-2*gap;
-        Place(toolsButton,left,9,segment,34);
-        Place(hubTab,left+segment+gap,9,segment,34);
-        Place(notifications,right-segment,9,segment,34);
+        int top=S(TabTop)+S(GroupInset),height=S(TabHeight)-2*S(GroupInset);
+        toolsButton.SetBounds(S(left),top,S(segment),height);
+        hubTab.SetBounds(S(left+segment+gap),top,S(segment),height);
+        notifications.SetBounds(S(right-segment),top,S(segment),height);
         nav.Invalidate();
         bool compact=left-207-drag<tabs.Count*135;
         Place(brand,8,4,logoOnly?46:compact?119:177,44);
@@ -100,7 +107,7 @@ internal sealed partial class Shell
         }
         for(int i=0;i<Client.All.Length;i++){
             int advance=names==null?S(step):names[i]+padding;
-            tabs[Client.All[i]].SetBounds(x,S(8),advance-S(4),S(36));
+            tabs[Client.All[i]].SetBounds(x,S(TabTop),advance-S(4),S(TabHeight));
             x+=advance;
         }
     }
