@@ -22,11 +22,11 @@ internal sealed partial class Shell
     readonly HashSet<long> hiddenHub=[];
     readonly ToolTip previews=new(){OwnerDraw=true,ShowAlways=true,InitialDelay=250,ReshowDelay=100,AutoPopDelay=30000};
     readonly Dictionary<Control,(Size Size,Action<Graphics,Size> Draw)> previewCards=[];
-    const int CardWidth=SideWidth-36,CompactHeight=36;
+    const int CardWidth=SideWidth-36,CompactHeight=36,StatusLeft=CardWidth-52;
     void SetUpInbox(Label heading,FluentButton read){
         spinTimer.Tick+=(_,_)=>{
             if(!rows.Visible || WindowState==FormWindowState.Minimized)return;
-            foreach(var b in spinners)if(b.Visible)b.Invalidate(new Rectangle(S(183),S(6),S(24),S(24)));
+            foreach(var b in spinners)if(b.Visible)b.Invalidate(new Rectangle(S(StatusLeft),S(6),S(24),S(24)));
         };
         previews.Popup+=(_,e)=>{
             if(e.AssociatedControl is {} row && previewCards.TryGetValue(row,out var preview))
@@ -216,7 +216,7 @@ internal sealed partial class Shell
         navigation=null;
     }
 
-    void AddInboxCard(FluentButton b,string key,string title,string symbol,Color color,DateTime time,
+    void AddInboxCard(FluentButton b,string key,string title,string symbol,Color color,
         Client? client,bool unread,bool running,Action remove,Action open,string hint,Action<Graphics,Size> preview){
         previewCards[b]=(b.Size,preview);
         previews.SetToolTip(b,hint);
@@ -231,11 +231,9 @@ internal sealed partial class Shell
                 using var dot=new SolidBrush(client?.Color??Accent);
                 g.FillEllipse(dot,S(22),S(7),S(5),S(5));
             }
-            Write(g,title.ReplaceLineEndings(" "),unread||running?Strong:Body,Ink,new(S(33),0,S(146),card.Height));
-            if(running)Spin(g,color,new(S(188),S(12),S(12),S(12)));
-            else Write(g,symbol,Symbols,color,new(S(183),0,S(22),card.Height),TextFormatFlags.HorizontalCenter);
-            Write(g,time.ToString(time.Date==DateTime.Today?"HH:mm":"MM/dd"),Caption,Muted,
-                new(S(211),0,S(44),card.Height),TextFormatFlags.Right);
+            Write(g,title.ReplaceLineEndings(" "),unread||running?Strong:Body,Ink,new(S(33),0,S(StatusLeft-33-4),card.Height));
+            if(running)Spin(g,color,new(S(StatusLeft+5),S(12),S(12),S(12)));
+            else Write(g,symbol,Symbols,color,new(S(StatusLeft),0,S(22),card.Height),TextFormatFlags.HorizontalCenter);
         };
         var close=ActionButton("本次移除，重启工作台后恢复",b.BackColor,Muted,()=>{
             previews.Hide(b);
@@ -360,7 +358,7 @@ internal sealed partial class Shell
                 Write(g,note.Title,Caption,color,new Rectangle(S(36),y,S(106),S(22)));
                 Write(g,note.Detail,Caption,Muted,new Rectangle(S(143),y,w-S(157),S(22)),TextFormatFlags.Right);
             }
-            AddInboxCard(b,note.Client.Id+":"+note.Key,note.DisplayName,symbol,color,note.Time,note.Client,note.Unread,
+            AddInboxCard(b,note.Client.Id+":"+note.Key,note.DisplayName,symbol,color,note.Client,note.Unread,
                 running,()=>Feed.Hide(note),()=>OpenNote(note),b.AccessibleName+(note.Detail==""?"":" · "+note.Detail),Preview);
         }
         if(spinners.Count>0)spinTimer.Start();
