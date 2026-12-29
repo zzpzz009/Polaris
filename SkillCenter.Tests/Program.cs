@@ -31,6 +31,15 @@ internal static class Program
                 JsonSerializer.Serialize(output,scan);
                 return 0;
             }
+            var origin=new Uri("http://127.0.0.1:19427/");
+            Check(CenterWindow.LocalPage(origin,"http://127.0.0.1:19427/sync?mode=light"),"official loopback UI");
+            foreach(var bad in new[]{"http://127.0.0.1:19428/","https://127.0.0.1:19427/",
+                "http://127.0.0.1:19427@invalid.example/","http://user@127.0.0.1:19427/","file:///C:/test","about:blank"})
+                Check(!CenterWindow.LocalPage(origin,bad),"reject navigation "+bad);
+            using(var theme=JsonDocument.Parse(typeof(CenterWindow).Assembly.GetManifestResourceStream("PolarisTheme")!))
+                Check(theme.RootElement.GetProperty("v").GetInt32()==1 &&
+                    theme.RootElement.GetProperty("base").GetString()=="clean" &&
+                    theme.RootElement.GetProperty("accent").GetString()=="#1d5dbf","embedded Polaris theme");
             ScanTests.Run(New("scan"));
             LedgerTests.Run(New("ledger"));
             ProbeTests.Run(New("probe"));

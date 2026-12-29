@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "name": "Polaris",
+  "base": "clean",
+  "accent": "#1d5dbf",
+  "accentDark": "#85b5ff",
+  "link": "#1d5dbf",
+  "linkDark": "#9ac3ff",
+  "background": "cool",
+  "corners": "default",
+  "font": "system",
+  "layout": "inset",
+  "headings": "tight",
+  "buttons": "flat",
+  "texture": "none",
+  "depth": "default",
+  "borders": "default",
+  "icons": "default",
+  "glass": "frosted"
+}

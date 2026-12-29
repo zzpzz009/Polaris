@@ -1,0 +1,52 @@
+<Window x:Class="SkillCenter.CenterWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="技能管理中心" Width="1400" Height="900" MinWidth="940" MinHeight="620"
+ WindowStartupLocation="CenterScreen" Background="#F5F7FB" Foreground="#192437"
+ FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="13" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="White"/>
+   <Setter Property="Foreground" Value="#1D5DBF"/>
+   <Setter Property="Padding" Value="12,6"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value><ControlTemplate TargetType="Button">
+     <Border Name="Box" Background="{TemplateBinding Background}" CornerRadius="6"
+       Padding="{TemplateBinding Padding}" BorderThickness="1" BorderBrush="#CEDBED">
+      <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="#E7F0FF"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#1D5DBF"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value>
+   </Setter>
+  </Style>
+ </Window.Resources>
+ <DockPanel>
+  <Border DockPanel.Dock="Top" Background="#F5F7FB" BorderBrush="#DCE2EB" BorderThickness="0,0,0,1" Padding="18,9">
+   <DockPanel>
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+     <Button Content="使用说明" Click="Help_Click" Margin="0,0,8,0"/>
+     <Button Name="Inspect" Content="本机盘点与跨端对比" Click="Inspect_Click"/>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <Path Fill="#1D5DBF" Stretch="Fill" Width="21" Height="21" Data="M12,0 L15,9 L24,12 L15,15 L12,24 L9,15 L0,12 L9,9 Z"/>
+     <TextBlock Text="Polaris" FontSize="16" FontFamily="Segoe UI" FontWeight="SemiBold" Margin="8,0,16,0"/>
+     <Border Width="1" Height="17" Background="#CCD6E6"/>
+     <TextBlock Text="先对比本机版本，再从「目标」按需收集。收集和同步会写入文件。" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="#50617B"/>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+  <Grid>
+   <Grid Name="Host"/>
+   <StackPanel Name="Notice" VerticalAlignment="Center" HorizontalAlignment="Center" Width="520">
+    <TextBlock Name="Heading" Text="正在打开 Skillshare" FontSize="24" FontWeight="SemiBold" TextAlignment="Center"/>
+    <TextBlock Name="Message" Text="首次启动可能需要下载官方界面资源。" TextWrapping="Wrap" TextAlignment="Center"
+     Margin="0,14,0,24" LineHeight="24" Foreground="#50617B"/>
+    <Button Name="Retry" Content="重新连接" Click="Retry_Click" Visibility="Collapsed" HorizontalAlignment="Center"/>
+   </StackPanel>
+  </Grid>
+ </DockPanel>
+</Window>
