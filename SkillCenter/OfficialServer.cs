@@ -115,6 +115,32 @@ internal sealed class OfficialServer(string executable) : IDisposable
         }
     }
 
+    internal async Task<SyncSnapshot> ReadSyncAsync(CancellationToken token)
+    {
+        int pid;
+        lock (gate)
+        {
+            if (!IsRunning) throw new IOException();
+            pid = child!.Id;
+        }
+        // Only query the service started by this window, with the same checks as startup.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token, stop.Token);
+        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+            { BaseAddress = Origin, MaxResponseContentBufferSize = 8 * 1024 * 1024 };
+        async Task<string> Read(string path)
+        {
+            if (!IsRunning || ListenerPid() != pid) throw new IOException();
+            var json = await http.GetStringAsync(path, limit.Token).ConfigureAwait(false);
+            if (!IsRunning || ListenerPid() != pid) throw new IOException();
+            return json;
+        }
+        var overview = await Read("api/overview").ConfigureAwait(false);
+        var targets = await Read("api/targets?scope=all").ConfigureAwait(false);
+        var diff = await Read("api/diff").ConfigureAwait(false);
+        return SyncSnapshot.Parse(overview, targets, diff);
+    }
+
     void OnExit(object? sender, EventArgs e)
     {
         lock (gate)

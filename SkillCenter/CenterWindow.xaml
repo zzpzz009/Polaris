@@ -35,7 +35,7 @@
      <Path Fill="#1D5DBF" Stretch="Fill" Width="21" Height="21" Data="M12,0 L15,9 L24,12 L15,15 L12,24 L9,15 L0,12 L9,9 Z"/>
      <TextBlock Text="Polaris" FontSize="16" FontFamily="Segoe UI" FontWeight="SemiBold" Margin="8,0,16,0"/>
      <Border Width="1" Height="17" Background="#CCD6E6"/>
-     <TextBlock Text="先对比本机版本，再从「目标」按需收集。收集和同步会写入文件。" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="#50617B"/>
+     <TextBlock Text="同步前，先查看各端会发生什么变化。收集和同步会写入文件。" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="#50617B"/>
     </StackPanel>
    </DockPanel>
   </Border>
