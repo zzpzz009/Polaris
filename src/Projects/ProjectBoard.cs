@@ -12,7 +12,7 @@ internal sealed partial class ProjectBoard:C.Grid
     readonly C.StackPanel list=new(),body=new();
     readonly C.TextBlock timing=Text("",12,Muted),notice=Text("",12,Muted);
     readonly C.ComboBox picker=new(){MinWidth=130,MaxWidth=220,VerticalAlignment=W.VerticalAlignment.Center,Visibility=W.Visibility.Collapsed};
-    readonly C.Grid split=Grid(252,14,-1),toolbar=Grid(0,0,0,0,0,-1);
+    readonly C.Grid split=Grid(252,14,-1),toolbar=Grid(-1,-1,-1.25,-1,-1,-1.35);
     readonly C.ScrollViewer detail;
     readonly Action<int,string> badge;
     readonly ProjectStore store;
@@ -49,14 +49,23 @@ internal sealed partial class ProjectBoard:C.Grid
         return box;
     }
     internal C.Border Frame()=>new(){Child=this,Padding=new(20,7,20,14),Background=Paper,UseLayoutRounding=true};
-    internal ProjectBoard(Action<int,string> update,string? home=null,Action<ProjectSnapshot,ProjectFeedback>? write=null,Func<ProjectSnapshot?>? load=null){
-        badge=update;store=new(home??Program.Home);persist=write??store.Save;read=load??store.Load;
+    internal ProjectBoard(Action<int,string> update,string? home=null,Action<ProjectSnapshot,ProjectFeedback>? write=null,Func<ProjectSnapshot?>? load=null,
+        bool preview=false,string? marksDirectory=null){
+        // The worker and desktop may see different virtualized LocalAppData folders.
+        string spaceHome=home??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".agent-autoloop","space-audit","dashboard");
+        spaceStore=new(spaceHome,marksDirectory??spaceHome,preview);
+        home??=Program.Home;
+        badge=update;store=new(home);persist=write??store.Save;read=load??store.Load;
         Background=Paper;MaxWidth=1540;
         W.Documents.TextElement.SetFontFamily(this,new M.FontFamily("Microsoft YaHei UI"));
         foreach(var h in new W.GridLength[]{new(62),new(1,W.GridUnitType.Star),new(30)})RowDefinitions.Add(new(){Height=h});
         var head=Grid(124,-1,0);
         Add(head,Text("项目中心",23,Ink,true),0);Add(head,timing,1);Add(head,picker,1);
-        var refresh=Button(Text("↻  刷新",13,Blue),async ()=>await RefreshAsync(true));
+        var refresh=Button(Text("↻  刷新",13,Blue),async ()=>{
+            if(spaceActive)OpenSpace();
+            else await RefreshAsync(true);
+        });
         refresh.VerticalAlignment=W.VerticalAlignment.Center;
         Add(head,refresh,2);Add(this,head,0);Add(this,split,0,1);Add(this,notice,0,2);
         Add(split,Box(Scroll(list),pad:9),0);
@@ -68,23 +77,28 @@ internal sealed partial class ProjectBoard:C.Grid
         Add(right,detail,0,1);Add(split,right,2);
         picker.SelectionChanged+=(_,_)=>{
             if(!picking && picker.SelectedItem is ProjectItem p)Navigate(p.Id,0);
+            if(!picking && picker.SelectedItem is SpaceProject project)SelectSpace(project);
         };
         picker.DisplayMemberPath=nameof(ProjectItem.Name);
         SizeChanged+=(_,e)=>{
             bool narrow=e.NewSize.Width<780;
             split.ColumnDefinitions[0].Width=new(narrow?0:Math.Clamp(e.NewSize.Width*.245,194,292));
             split.ColumnDefinitions[1].Width=new(narrow?0:14);
-            if(compact==narrow)return;
+            if(compact==narrow){DrawTabs();return;}
             compact=narrow;
             timing.Visibility=narrow?W.Visibility.Collapsed:W.Visibility.Visible;
             picker.Visibility=narrow?W.Visibility.Visible:W.Visibility.Collapsed;
-            if(snapshot!=null)Render(false);
+            DrawTabs();
+            if(!spaceActive && snapshot!=null)Render(false);
         };
-        Empty("正在读取项目记录");
+        if(preview)OpenSpace();
+        else Empty("正在读取项目记录");
     }
     void Empty(string hint){
         if(stamp==hint)return;
-        message="";snapshot=null;stamp=hint;picker.ItemsSource=null;list.Children.Clear();toolbar.Children.Clear();body.Children.Clear();
+        message="";snapshot=null;stamp=hint;DrawTabs();
+        if(spaceActive)return;
+        picker.ItemsSource=null;list.Children.Clear();body.Children.Clear();
         timing.Text="本机观察";notice.Text="";
         Push(list,Text("  已监测项目",13,Muted,true));
         var empty=Section(body,hint);
@@ -94,6 +108,7 @@ internal sealed partial class ProjectBoard:C.Grid
     internal Task RefreshAsync(bool force)=>Dispatcher.InvokeAsync(()=>ReadAsync(force)).Task.Unwrap();
     async Task ReadAsync(bool force,ProjectFeedback? saved=null,bool afterDecision=false){
         if(reading || (saving && saved==null && !afterDecision))return;
+        if(spaceActive && (force || spaceRevision!=spaceStore.Revision() || spaceStale!=SpaceStale()))OpenSpace();
         reading=true;
         try{
             var data=await Task.Run(read);
@@ -136,20 +151,22 @@ internal sealed partial class ProjectBoard:C.Grid
     int Count(ProjectItem p)=>p.Issues.Count(i=>Pending(p,i));
     internal void Navigate(string project,int section,string issue=""){
         if(saving)return;
+        spaceActive=false;
         focusedIssue=issue;
         selected=project;tab=section;shown=20;message="";Render(true);
     }
     void Render(bool top){
         var feed=snapshot!.Feed;
+        var count=feed.Projects.Sum(Count);
+        bool warning=feed.Projects.Any(p=>Health(feed,p,Now) is not ("观察中" or "已停止"));
+        badge(count,warning?"项目观察异常，请检查":count>0?$"{count} 项待确认":"");
+        if(spaceActive){DrawTabs();return;}
         bool ended=feed.Stopped||Now>=feed.End;
         bool stale=feed.Projects.Any(p=>Health(feed,p,Now)=="数据过期");
         timing.Foreground=stale?Amber:Muted;
         timing.Text=stale?"数据过期  ·  上次更新 "+When(feed.Generated):ended?"已停止  ·  末次更新 "+When(feed.Generated):
             "每 30 分钟核对  ·  下轮 "+When(feed.Next)+"  ·  截止 "+When(feed.End);
-        var count=feed.Projects.Sum(Count);
-        bool warning=feed.Projects.Any(p=>Health(feed,p,Now) is not ("观察中" or "已停止"));
-        badge(count,warning?"项目观察异常，请检查":count>0?$"{count} 项待确认":"");
-        list.Children.Clear();body.Children.Clear();toolbar.Children.Clear();
+        list.Children.Clear();body.Children.Clear();
         var caption=Text($"  监测项目   {feed.Projects.Length}",13,Muted,true);
         caption.Margin=new(2,7,0,13);list.Children.Add(caption);
         foreach(var p in feed.Projects){
@@ -173,13 +190,7 @@ internal sealed partial class ProjectBoard:C.Grid
         picking=true;
         picker.ItemsSource=feed.Projects;picker.SelectedItem=current;
         picking=false;
-        for(int i=0;i<Tabs.Length;i++){
-            int next=i;
-            var label=(compact?new[]{"概览","变化","待确认","复盘","记录"}[i]:Tabs[i])+(i==2 && Count(current)>0?"  "+Count(current):"");
-            var b=Button(Text(label,13,i==tab?Blue:Muted,i==tab),()=>Navigate(selected,next),i==tab?Tint:White);
-            b.Padding=new(10,4,10,4);
-            Add(toolbar,b,i);
-        }
+        DrawTabs();
         switch(tab){
             case 0:Overview(current);break;
             case 1:Changes(current);break;
@@ -189,6 +200,24 @@ internal sealed partial class ProjectBoard:C.Grid
         }
         if(top)detail.ScrollToTop();
         UpdateNotice(message);
+    }
+    void DrawTabs(){
+        toolbar.Children.Clear();
+        bool small=ActualWidth<1060;
+        string[] labels=small?["概览","变化","待确认","复盘","记录"]:Tabs;
+        int pending=snapshot==null?0:Count(Current);
+        for(int i=0;i<=Tabs.Length;i++){
+            int next=i;
+            bool space=i==Tabs.Length;
+            bool active=space?spaceActive:!spaceActive && snapshot!=null && i==tab;
+            string label=space?"空间与归档":labels[i]+(i==2 && pending>0?"  "+pending:"");
+            var title=Text(label,13,active?Blue:Muted,active);
+            title.HorizontalAlignment=W.HorizontalAlignment.Center;
+            var b=Button(title,()=>{if(space)OpenSpace();else Navigate(selected,next);},active?Tint:White);
+            b.Padding=new(2,4,2,4);
+            b.IsEnabled=space || snapshot!=null;
+            Add(toolbar,b,i);
+        }
     }
     void UpdateNotice(string value){
         message=value;

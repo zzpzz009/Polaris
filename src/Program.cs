@@ -2,11 +2,13 @@ using System.Diagnostics;
 namespace Workspace;
 internal static class Program
 {
-    internal static readonly string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AIWorkspace");
-    internal static readonly string Inbox=Path.Combine(Home,"inbox");
+    internal static string Home=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AIWorkspace");
+    internal static string Inbox=>Path.Combine(Home,"inbox");
     [STAThread]
     static int Main(string[] args)
     {
+        if(args is ["--space-preview"])return SpacePreview.Run();
+        if(args is ["--space-test"])return SpaceCheck.Run();
         if(args.FirstOrDefault()=="--notify")return Alerts.Receive(args,Inbox);
         ApplicationConfiguration.Initialize();
         if(args.Length>0)return Check.Run(args);
