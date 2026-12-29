@@ -12,13 +12,17 @@ internal record ProjectRecord(string Title,string Body);
 internal record ProjectChange(long Time,string Kind,string Title,string Body);
 internal record ProjectIssue(string Id,string Title,string Body,string Evidence,long Time){
     public IssueComparison? Comparison {get;init;}
+    // Optional illustrations never change the identity of the underlying finding.
+    public JsonElement? Visual {get;init;}
 }
 internal record IssueComparison(string Heading,string LeftLabel,string Left,string RightLabel,string Right,
     string Meaning,string Action,string Source,string Detail,string Location);
 internal record ProjectReview(string Id,long Time,string Title,string State,string Model,int Calls,double Seconds,
     long Input,long Cached,long Output,string Summary,string Diff,string Evidence);
 internal record ProjectFeedback(long Trial,string Project,string Subject,string Title,string Choice,string Note,long Time);
-internal record ProjectSnapshot(ProjectFeed Feed,ProjectFeedback[] History,string Fingerprint);
+internal record ProjectSnapshot(ProjectFeed Feed,ProjectFeedback[] History,string Fingerprint){
+    internal string? Visuals {get;init;}
+}
 
 internal sealed class ProjectStore(string home)
 {
@@ -63,7 +67,9 @@ internal sealed class ProjectStore(string home)
         var feedback=JsonSerializer.Deserialize<ProjectFeedback[]>(log,Options) ?? throw new InvalidDataException();
         if(feedback.Any(x=>x==null || !Choices.Contains(x.Choice) || x.Time<=0 || x.Time>=253402214400))
             throw new InvalidDataException();
-        return new(Decode(source),feedback,Convert.ToHexString(SHA256.HashData(source))+Convert.ToHexString(SHA256.HashData(log)));
+        string basePath=Path.GetFullPath(path);
+        return new(Decode(source),feedback,Convert.ToHexString(SHA256.HashData(source))+Convert.ToHexString(SHA256.HashData(log))+basePath){
+            Visuals=Path.Combine(Path.GetDirectoryName(basePath)!,"visuals")};
     }
     // A user judgment is attached to one observation. Never update the source or a project file.
     internal void Save(ProjectSnapshot snapshot,ProjectFeedback entry){

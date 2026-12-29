@@ -12,7 +12,7 @@ internal sealed partial class ProjectBoard
         pair.Children.Add(Text(value,19,Ink,true,true));
         return new C.Border {Padding=new(16,10,14,11),Child=pair};
     }
-    void IssueCard(ProjectItem project,ProjectIssue issue){
+    void IssueCard(ProjectItem project,ProjectIssue issue,bool preload){
         var c=issue.Comparison;
         var panel=new C.StackPanel();
         Push(body,Box(panel,pad:19),14);
@@ -40,6 +40,8 @@ internal sealed partial class ProjectBoard
             Row("资料显示",c.Meaning);
             Row("怎么核对",c.Action);
         }
+        if(issue.Visual is {} visual && snapshot?.Visuals is {} folder)
+            Push(panel,Illustration(issue.Id,folder,visual,preload),3);
         panel.Children.Add(new C.Border{Height=1,Background=Line,Margin=new(0,7,0,9)});
         var tools=Grid(0,14,-1,8,0);
         bool focused=issue.Id==focusedIssue;
