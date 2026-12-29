@@ -60,7 +60,12 @@ internal sealed partial class Shell
                 var wrong=Path.Combine(folder,new string('0',64)+".png");
                 File.Copy(Path.Combine(folder,b+".png"),wrong);
                 Assert(IssuePictures.Load(folder,Pair(new string('0',64)))==null,"reject changed image");
-                sample.Projects[1].Issues[0]=sample.Projects[1].Issues[0] with {Visual=valid};
+                var suggestion=new{title="第二视角",left=new{label="甲",sha256=ImageId(110)},right=new{label="乙",sha256=ImageId(230)}};
+                sample.Projects[1]=sample.Projects[1] with {Highlights=[
+                    new(now-75,"文件变化","修改早期设计图","仅作记录"){Evidence="早期图.png"},
+                    new(now,"文件变化","修改了两版设计图","需要复核两版是否同步。"){Evidence="新增　东侧图.png"}]};
+                sample.Projects[1].Issues[0]=sample.Projects[1].Issues[0] with {
+                    Visual=valid,VisualOptions=JsonSerializer.SerializeToElement(new[]{suggestion})};
             }
             static void Wait(Func<bool> done){
                 var until=Environment.TickCount64+10000;
@@ -136,7 +141,34 @@ internal sealed partial class Shell
                 Assert(Has(item.Name) && Has(item.Goal) && Has("采样与来源"),"overview "+width);
                 Capture("overview-"+width);
                 view.Navigate(item.Id,1);Wait(()=>true);
-                Assert(item.Changes.Length==0?Has("暂无已记录"):Has(item.Changes.OrderByDescending(c=>c.Time).First().Title),"changes "+width);
+                foreach(var project in list.Take(8)){
+                    view.Navigate(project.Id,1);Wait(()=>true);
+                    var entries=project.Highlights??project.Changes;
+                    Assert(entries.Length==0?Has(project.Cut==0?"暂无已记录":"已采样时段内暂无可展示"):
+                        Has(entries.OrderByDescending(c=>c.Time).First().Title),"changes "+width);
+                    if(!live && project.Highlights!=null)Assert(!Has(project.Changes[0].Title),"hide raw file events");
+                    if(project.Reviews.FirstOrDefault() is {State:"已生成候选"} current && project.Status.Length>0){
+                        Assert(Has(project.Status),"show dated review state on changes");
+                        Click(Find<C.Button>(view).Single(b=>Find<C.TextBlock>(b).Any(x=>x.Text=="查看复盘  ›")));
+                        Assert(Has(current.Title) && Has("独立分析记录"),"open review from changes");
+                        view.Navigate(project.Id,1);Wait(()=>true);
+                    }
+                    if(entries.Length==0 && project.Issues.Any(i=>i.HasPictures)){
+                        var shortcut=Find<C.Button>(view).FirstOrDefault(b=>Find<C.TextBlock>(b).Any(x=>x.Text=="查看对照图  ›"));
+                        if(shortcut!=null){
+                            Click(shortcut);
+                            Assert(Has("查看依据") || Has("收起依据"),"open comparison from quiet project");
+                            view.Navigate(project.Id,1);Wait(()=>true);
+                        }
+                    }
+                    Capture("changes-"+Array.IndexOf(list,project)+"-"+width);
+                    if(entries.OrderByDescending(c=>c.Time).FirstOrDefault()?.Evidence is {Length:>0} trace){
+                        var details=Find<C.Expander>(view).First(x=>Equals(x.Header,"查看变更依据"));
+                        Assert(!details.IsExpanded,"evidence initially collapsed");
+                        details.IsExpanded=true;Wait(()=>true);
+                        Assert(Find<C.TextBox>(details).Single() is {IsReadOnly:true} ev && ev.Text==trace,"change trace "+width);
+                    }
+                }
                 view.Navigate(item.Id,3);Wait(()=>true);
                 Assert(item.Reviews.Length==0?Has("等待首份报告"):Has("Tokens"),"review / usage "+width);
                 if(!live)Assert(Has("本机分析员") && Has("查档 4 次") && Has("输入 812") && Has("缓存 500") && Has("输出 130"),"usage values");
@@ -162,7 +194,7 @@ internal sealed partial class Shell
                         Assert(new[]{c.Heading,c.LeftLabel,c.Left,c.RightLabel,c.Right,c.Meaning,c.Action}.All(Visible) &&
                             !Visible(c.Detail),"readable comparison "+width);
                     Assert(!Find<C.TextBox>(view).Any(t=>t.IsVisible),"collapsed by default "+width);
-                    var illustrated=item.Issues.Where(i=>i.Visual!=null).ToArray();
+                    var illustrated=item.Issues.Where(i=>i.HasPictures).ToArray();
                     log.WriteLine($"illustrated cards {illustrated.Length} at {width}");
                     foreach(var example in illustrated){
                         var host=Find<C.Border>(view).Single(card=>Equals(card.Tag,example.Id));
@@ -174,7 +206,7 @@ internal sealed partial class Shell
                         Assert(preview.Length==2 && preview.All(i=>i.ActualWidth>0 && i.ActualHeight>0) &&
                             (live || preview.All(i=>i.Source is M.Imaging.CroppedBitmap crop && crop.SourceRect==new W.Int32Rect(2,1,44,22))),
                             "paired previews "+width);
-                        var actual=IssuePictures.Load(data.Visuals!,example.Visual!.Value)!;
+                        var actual=IssuePictures.Load(data.Visuals!,example.Visual??example.Suggestions().First().Source)!;
                         var buttons=Find<C.Button>(host).Where(b=>Find<C.TextBlock>(b).Any(t=>t.Text=="查看全图")).ToArray();
                         Assert(buttons.Length==2,"two image actions "+width);
                         static byte Pixel(M.Imaging.BitmapSource bitmap){
@@ -197,6 +229,24 @@ internal sealed partial class Shell
                         Assert(Showing(actual.Right),"right direct "+width);
                         Click(Control("返回对比"));
                         Assert(Shown().Length==2 && !Has("对照图缺失"),"back to pair "+width);
+                        var choices=example.Suggestions().ToArray();
+                        if(choices.Length>0){
+                            var selector=Find<C.ComboBox>(host).SingleOrDefault();
+                            int first=example.Visual!=null?1:0;
+                            Assert((selector?.Items.Count??1)==first+choices.Length,"view options count");
+                            for(int n=0;n<choices.Length;n++){
+                                if(selector!=null)selector.SelectedIndex=n+first;
+                                Wait(()=>Shown().Length==2);
+                                Assert(Find<C.TextBlock>(host).Any(x=>x.IsVisible && x.Text.Contains("按文件名和尺寸")) &&
+                                    Visible(choices[n].Caption),"candidate clearly marked "+n);
+                                if(!live)Assert(Pixel((M.Imaging.BitmapSource)Shown()[0].Source)==110 &&
+                                    Pixel((M.Imaging.BitmapSource)Shown()[1].Source)==230,"candidate sides");
+                                if(n==0)Capture("suggestion-"+width);
+                            }
+                            if(selector!=null)selector.SelectedIndex=0;
+                            Wait(()=>Shown().Length==2);
+                            Assert(Visible(actual.Title),"return to first view");
+                        }
                     }
                     Capture("summary-"+width);
                     Click(ActionButtonByText("查看依据"));
@@ -396,6 +446,40 @@ internal sealed partial class Shell
                 Refresh();Assert(Has("读取失败") && shell.projectCount==0,"corrupt data");
                 Write(sample);Refresh();Assert(shell.projectCount==1,"recovery");
                 var original=sample.Projects[1].Issues[0];
+                var invalid=JsonSerializer.SerializeToElement(new[]{new{title="BAD_VIEW_TITLE",
+                    left=original.Visual!.Value.GetProperty("left"),right=original.Visual.Value.GetProperty("right")}});
+                var quiet=sample.Projects[1] with {Highlights=[],Issues=[
+                    original with {Id="new-picture",VisualOptions=invalid},
+                    original with {Id="bad-only",Title="无有效候选的提醒",Comparison=null,Visual=null,VisualOptions=invalid}]};
+                Write(sample with {Projects=[quiet]});
+                File.WriteAllText(file,File.ReadAllText(file).Replace("BAD_VIEW_TITLE",@"\uD800"));
+                Refresh();view.Navigate("two",1);Wait(()=>true);
+                var entry=Find<C.Button>(view).Where(b=>Find<C.TextBlock>(b).Any(x=>x.Text=="查看对照图  ›")).ToArray();
+                Assert(entry.Length>=1,"quiet project offers comparison");
+                Click(entry[0]);
+                Wait(()=>Find<C.Image>(view).Count(x=>x.IsVisible && x.Source!=null)==2);
+                Assert(Has(compare.Heading) && Has("无有效候选的提醒") && Has("收起依据") &&
+                    Find<C.Border>(view).Any(x=>Equals(x.Tag,"new-picture")),"invalid candidate keeps primary picture and following text");
+                Click(ActionButtonByText("处理提醒"));
+                Assert(VisibleComment().IsEnabled && entry.Length==1,"one valid shortcut, feedback remains available");
+                var side=original.Visual.Value.GetProperty("left");
+                var same=JsonSerializer.SerializeToElement(new{title="重复",left=side,right=side});
+                var good=original.VisualOptions!.Value[0];
+                var alternatives=original with {Id="alternate",Visual=null,VisualOptions=JsonSerializer.SerializeToElement(new[]{same,same,same,good})};
+                var noPair=alternatives with {VisualOptions=JsonSerializer.SerializeToElement(new[]{same})};
+                var cases=quiet with {Reviews=[quiet.Reviews[0] with {State="已生成候选"}],Issues=[
+                    noPair with {Id="bad1"},noPair with {Id="bad2"},noPair with {Id="bad3"},alternatives]};
+                Write(sample with {Projects=[cases]});
+                Refresh();view.Navigate("two",1);Wait(()=>true);
+                Assert(Has(cases.Status) && Has("查看复盘  ›"),"latest review shown");
+                Click(Find<C.Button>(view).Single(b=>Find<C.TextBlock>(b).Any(x=>x.Text=="查看复盘  ›")));
+                Assert(Has("独立分析记录"),"latest review destination");
+                view.Navigate("two",1);Wait(()=>true);
+                Click(Find<C.Button>(view).Single(b=>Find<C.TextBlock>(b).Any(x=>x.Text=="查看对照图  ›")));
+                Wait(()=>Find<C.Image>(view).Count(x=>x.IsVisible && x.Source!=null)==2);
+                Assert(Has("第二视角") && Has("按文件名和尺寸") && !Has("对照图缺失"),
+                    "candidate only, same image pairs excluded before shortcut limit");
+                Write(sample);Refresh();view.Navigate("two",2);Wait(()=>true);
                 var otherFeed=Path.Combine(Directory.CreateDirectory(Path.Combine(root,"other")).FullName,"view.json");
                 File.Copy(file,otherFeed);
                 File.WriteAllText(store.Source,otherFeed);
@@ -422,7 +506,7 @@ internal sealed partial class Shell
                 Write(sample);Refresh();view.Navigate("two",2);
                 Wait(()=>Has("对照图缺失"));
                 Assert(Has("已反馈") && Has(compare.Heading) && shell.projectCount==1,"broken image keeps text and feedback");
-                sample.Projects[1].Issues[0]=original with {Visual=null};
+                sample.Projects[1].Issues[0]=original with {Visual=null,VisualOptions=null};
                 Write(sample);Refresh();Assert(Has("已反馈") && !Has("对照图缺失"),"no image keeps earlier feedback");
             }
             shell.SelectTab(null);

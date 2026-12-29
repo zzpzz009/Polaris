@@ -7,13 +7,42 @@ namespace Workspace;
 internal record ProjectFeed(int Schema,long Start,long End,long Generated,long Next,bool Stopped,ProjectItem[] Projects);
 internal record ProjectItem(string Id,string Name,string Goal,string Status,string NextStep,long Cut,
     int Rounds,int Files,int Errors,int Missing,int Codex,int Claude,string Note,long ReviewDue,
-    ProjectChange[] Changes,ProjectIssue[] Issues,ProjectReview[] Reviews,ProjectRecord[] Records);
+    ProjectChange[] Changes,ProjectIssue[] Issues,ProjectReview[] Reviews,ProjectRecord[] Records){
+    // Older sources only have the individual observations.
+    public ProjectChange[]? Highlights {get;init;}
+}
 internal record ProjectRecord(string Title,string Body);
-internal record ProjectChange(long Time,string Kind,string Title,string Body);
+internal record ProjectChange(long Time,string Kind,string Title,string Body){
+    public string? Evidence {get;init;}
+}
 internal record ProjectIssue(string Id,string Title,string Body,string Evidence,long Time){
     public IssueComparison? Comparison {get;init;}
     // Optional illustrations never change the identity of the underlying finding.
     public JsonElement? Visual {get;init;}
+    public JsonElement? VisualOptions {get;init;}
+    internal IEnumerable<(string Caption,JsonElement Source)> Suggestions(){
+        if(VisualOptions is not {ValueKind:JsonValueKind.Array} options)yield break;
+        foreach(var option in options.EnumerateArray().Take(4)){
+            string? caption;
+            try{
+                if(option.ValueKind!=JsonValueKind.Object || !option.TryGetProperty("title",out var name) ||
+                    name.ValueKind!=JsonValueKind.String)continue;
+                caption=name.GetString();
+                if(string.IsNullOrWhiteSpace(caption) || caption.Length>120 || caption.Any(char.IsControl))continue;
+                var left=Digest(option,"left");
+                var right=Digest(option,"right");
+                if(left==null || right==null || left==right)continue;
+            }catch(InvalidOperationException){continue;} // Unpaired Unicode escape in optional metadata.
+            yield return (caption,option);
+        }
+        static string? Digest(JsonElement item,string side)=>
+            item.TryGetProperty(side,out var image) && image.ValueKind==JsonValueKind.Object &&
+            image.TryGetProperty("label",out var label) && label.ValueKind==JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(label.GetString()) &&
+            image.TryGetProperty("sha256",out var sha) && sha.ValueKind==JsonValueKind.String &&
+            sha.GetString() is {Length:64} id && id.All(char.IsAsciiHexDigitLower)?id:null;
+    }
+    internal bool HasPictures=>Visual!=null || Suggestions().Any();
 }
 internal record IssueComparison(string Heading,string LeftLabel,string Left,string RightLabel,string Right,
     string Meaning,string Action,string Source,string Detail,string Location);
@@ -50,7 +79,8 @@ internal sealed class ProjectStore(string home)
         foreach(var p in f.Projects){
             if(!Stamp(p.Cut) || !Stamp(p.ReviewDue) || p.Rounds<0 || p.Files<0 || p.Missing<0 ||
                 !Unique(p.Issues,i=>i.Id) || !Unique(p.Reviews,r=>r.Id) ||
-                p.Changes.Any(x=>x==null||!Stamp(x.Time)) || p.Records.Any(x=>x==null) ||
+                p.Changes.Any(x=>x==null||!Stamp(x.Time)) || p.Highlights?.Any(x=>x==null||!Stamp(x.Time))==true ||
+                p.Records.Any(x=>x==null) ||
                 p.Issues.Any(x=>!Stamp(x.Time)) || p.Reviews.Any(x=>!Stamp(x.Time)))
                 throw new InvalidDataException();
         }
