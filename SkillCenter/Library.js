@@ -309,6 +309,8 @@ function attention(r) {
 }
 const agentName = id => agents.get(id)?.name || '未识别目录';
 const version = v => v || '无版本号';
+const entryVersion = (r, c) => c.version || (r.versionNote && !c.attention &&
+    ['linked', 'distributed'].includes(r.adoption?.kind) ? r.version : '');
 const holdName = r => r.hold === 'independent' ? '独立维护' : '已忽略';
 
 function includesQuery(r, query) {
@@ -340,7 +342,9 @@ function indexSeries(rows) {
         }
         const paths = r.managed ? [r.key] : r.copies.map(c => c.path);
         const roots = [...new Set(paths.map(parent))].sort();
-        const scope = JSON.stringify([ownerKind(r), o.origin, o.package, r.source, roots]);
+        const source = o.kind === 'upstream' && r.source?.endsWith('/skills/' + r.key)
+            ? r.source.slice(0, -r.key.length) : r.source;
+        const scope = JSON.stringify([ownerKind(r), o.origin, o.package, source, roots]);
         if (o.family) {
             index.set(r.id, { key: JSON.stringify([scope, 'author', o.family]),
                 name: title(o.family.replace(/-agent-skills$/, '')), origin: '技能系列 · ' + o.family });
@@ -423,7 +427,7 @@ function connectionText(items) {
 function collectionLabel({ items, info, linked }, count = items.length) {
     const { name, origin, plugin } = info;
     const versions = new Set(items.flatMap(r => plugin ? [r.owner.version] :
-        [r.version, ...r.copies.map(c => c.version)]).map(v => v || ''));
+        [r.version, ...r.copies.map(c => entryVersion(r, c))]).map(v => v || ''));
     const number = versions.size > 1 ? versions.has('') ? '部分版本未知' : '版本不一' :
         (plugin ? '包版本 ' : '技能版本 ') + ([...versions][0] || '未标注');
     const size = count === items.length ? count : count + ' / ' + items.length;
@@ -548,19 +552,20 @@ function summary(r, columns = [], grouped = false) {
     const id = page === 'agents' ? currentAgent.id : null;
     const copies = r.copies.filter(c => id === null || id === c.agentId);
     const pending = r.pending.filter(k => id === null || id === k);
-    const notes = copies.map(c => [agentName(c.agentId), version(c.version), c.label].join(' '));
+    const notes = copies.map(c => [agentName(c.agentId), version(entryVersion(r, c)), c.label].join(' '));
     notes.push(...pending.map(k => agentName(k) + ' 待新增'));
     const shared = copies.filter(c => agents.get(c.agentId)?.shared);
     const title = span('grow', el('strong', 'clip', r.name));
     if (ownerKind(r) !== 'local') title.append(ownerBadge(r));
     if (r.managed && !external(r) && !id && r.adoption?.following)
-        title.append(span('badge following', r.adoption.following + ' 个入口跟随中央库'));
+        title.append(span('badge following', r.adoption.kind === 'distributed'
+            ? r.copies.length + ' 个分发入口' : r.adoption.following + ' 个入口跟随中央库'));
     if (external(r) && !id) title.append(span('muted provider-state', r.owner.state));
     if (hasMcp(r) && (!grouped || !external(r))) title.append(span('mcp-line', connectionText([r])));
     if (page !== 'library' || central.length) title.append(span('muted clip', r.description || r.key || r.source));
     title.append(span('muted versions', notes.join('　')));
     if (columns.length && shared.length)
-        title.append(span('muted shared', shared.map(c => agentName(c.agentId) + ' ' + version(c.version) + ' ' + c.label).join('　')));
+        title.append(span('muted shared', shared.map(c => agentName(c.agentId) + ' ' + version(entryVersion(r, c)) + ' ' + c.label).join('　')));
     for (const k of pending)
         if (columns.length && agents.get(k)?.shared) title.append(span('blue shared', agentName(k) + ' 待新增'));
     title.title = r.name;
@@ -570,7 +575,7 @@ function summary(r, columns = [], grouped = false) {
         const matches = copies.filter(c => c.agentId === a.id);
         const cell = span('agentcol');
         for (const c of matches)
-            cell.append(span(c.attention ? 'attention' : '', version(c.version)), span('muted', c.label));
+            cell.append(span(c.attention ? 'attention' : '', version(entryVersion(r, c))), span('muted', c.label));
         if (pending.includes(a.id)) cell.append(span('blue', '待新增'));
         if (!cell.childNodes.length) cell.append('—');
         cells.push(cell);
@@ -580,6 +585,7 @@ function summary(r, columns = [], grouped = false) {
     else if (r.hold) flag = holdName(r);
     else if (id && r.managed && copies.length) flag = copies.some(c => c.attention) ? '需核对' : '有副本';
     else if (page !== 'agents' && r.adoption?.kind === 'same') flag = '可归并';
+    else if (page !== 'agents' && r.adoption?.kind === 'distributed') flag = '已分发';
     else if (page !== 'agents' && r.adoption?.kind === 'linked') flag = '已跟随';
     else if (page !== 'agents' && attention(r)) flag = '需核对';
     else if (pending.length) flag = '待新增';
@@ -597,7 +603,8 @@ function closePanel() {
 
 function adoptionNote(r) {
     const plan = r.adoption;
-    const heading = r.managed ? plan.following + ' / ' + r.copies.length + ' 个入口跟随中央库' :
+    const heading = plan.kind === 'distributed' ? r.copies.length + ' 个分发入口' :
+        r.managed ? plan.following + ' / ' + r.copies.length + ' 个入口跟随中央库' :
         plan.kind === 'same' ? '可归并 · ' + r.copies.length + ' 个入口' :
         plan.kind === 'single' ? '单份技能' : '需核对 · ' + plan.distinct + ' 处本机副本';
     const note = div('adoption ' + (plan.kind === 'review' ? 'check' : ''),
@@ -657,7 +664,7 @@ function panel(r) {
     }
     const reason = !readOnly && !r.hold && r.adoption?.reason;
     const warning = reason && r.warning.startsWith(reason) ? r.warning.slice(reason.length).trim() : r.warning;
-    if (warning) body.append(div('warning', warning));
+    if (warning && !(r.versionNote && warning === '部分版本未知。')) body.append(div('warning', warning));
     if (r.differences.length) {
         body.append(el('details', 'diff', el('summary', '', '查看文件差异'),
             ...r.differences.map(d => div('path', d))));
@@ -674,7 +681,7 @@ function panel(r) {
         const same = c.group && r.copies.filter(other => other !== c && other.group === c.group);
         const entry = div('entry', div('bar between', el('strong', '', agentName(c.agentId)),
             span('badge' + (c.attention ? ' amber' : ''), c.label)),
-            div('subtitle', version(c.version) + (c.files >= 0 ? '　·　' + c.files + ' 个文件' : '') + (a?.shared ? '　·　共享目录' : '')),
+            div('subtitle', version(entryVersion(r, c)) + (c.files >= 0 ? '　·　' + c.files + ' 个文件' : '') + (a?.shared ? '　·　共享目录' : '')),
             div('path', c.path), div('muted', c.detail));
         if (!readOnly && page !== 'agents' && r.copies.length > 1) {
             const info = connectionText([{ owner: c }]);
@@ -683,7 +690,7 @@ function panel(r) {
         if (!readOnly && !r.hold && !r.managed && r.adoption?.sourceId === c.agentId)
             entry.firstChild.append(span('badge following', '建议来源'));
         if (same.length) entry.append(div('blue', '同一目录　' + same.map(o => agentName(o.agentId)).join('、')));
-        if (!readOnly && a?.target) {
+        if (!readOnly && a?.target && !c.pluginDistribution) {
             const collect = !r.managed && !r.hold && a.enabled;
             entry.append(div('bar', span('muted', a.target + (a.enabled ? '' : '（已禁用）')),
                 action(collect ? '去此目标收集 →' : '目标详情 →', 'target', a.id, 'link')));
@@ -700,7 +707,9 @@ function panel(r) {
     }
     const actions = div('bar actions');
     if (r.managed) {
-        actions.append(span('muted', r.adoption?.kind === 'linked'
+        actions.append(span('muted', r.copies.some(c => c.pluginDistribution)
+            ? '同步会更新受管副本。请先核对整批变更，避免覆盖本地修改。'
+            : r.adoption?.kind === 'linked'
             ? '这些入口已使用中央文件。整批同步还会涉及其他技能，请先核对预览。'
             : '同步会核对整批变更，已有独立副本不一定被接管。请在官方页面确认。'),
             action('核对整批同步', 'sync'), action('官方技能详情', 'skill', r.id, 'btn primary'));

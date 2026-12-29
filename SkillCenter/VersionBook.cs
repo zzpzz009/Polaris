@@ -121,7 +121,7 @@ internal sealed class VersionBook(string directory)
         var bytes = WithVersion(original, before, number);
         var files = before.Files.Select(f => f == entry
             ? f with { Hash = Convert.ToHexStringLower(SHA256.HashData(bytes)), Bytes = bytes.Length } : f).ToList();
-        var result = Review.Fingerprint(before with { Files = files });
+        var result = Review.Fingerprint(Catalog.WithoutCache(before with { Files = files }));
         // Save intent first. A crash after replacement is reconciled on the next scan.
         prepare(result);
         var temp = Path.Combine(before.Path, Guid.NewGuid() + ".tmp");
@@ -171,7 +171,7 @@ internal sealed class VersionBook(string directory)
                     if (request && (!eligible || previous == null || !claim!.CanSelfVersion || claim.CentralSkill == null ||
                         !Review.Same(skill, claim.CentralSkill))) throw new InvalidDataException();
 
-                    var fingerprint = Review.Fingerprint(skill);
+                    var fingerprint = Review.Fingerprint(Catalog.WithoutCache(skill));
                     int patch = previous == null ? 0 : previous.Fingerprint == fingerprint
                         ? previous.Patch : checked(previous.Patch + 1);
                     var next = new Revision(fingerprint, patch, self || request);

@@ -45,6 +45,11 @@ internal static class VersionTests
         Check(local.CanSelfVersion && local.Version == "0.1.0", "local only until explicit choice");
         var old = File.GetLastWriteTimeUtc(versions);
         Check(Scan().Version == "0.1.0" && old == File.GetLastWriteTimeUtc(versions), "no repeated writes");
+        var cache = Directory.CreateDirectory(Path.Combine(directory, "__pycache__")).FullName;
+        File.WriteAllText(Path.Combine(cache, "gate.pyc"), "compiled");
+        Check(Scan().Version == "0.1.0", "runtime bytecode does not increment a skill version");
+        File.Delete(Path.Combine(cache, "gate.pyc"));
+        Directory.Delete(cache);
         var forged = book.Apply(Read(upstream:true), out written, local);
         Check(!written && forged.Warnings.Count > 0 && File.ReadAllBytes(path).SequenceEqual(original), "upstream not claimable");
         File.WriteAllText(Path.Combine(directory, "extra.md"), "v1");

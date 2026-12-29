@@ -7,7 +7,10 @@ namespace SkillCenter;
 internal sealed record PackageSkill(string Kind, string Package, string PackageVersion, string Agent,
     string State, string Path, string Name, string Description, string Version, string[] Servers);
 
-internal sealed record ProviderResult(List<PackageSkill> Items, List<string> Warnings, string? Home = null);
+internal sealed record ProviderResult(List<PackageSkill> Items, List<string> Warnings, string? Home = null)
+{
+    internal HashSet<string> ManagedCopies { get; } = new(StringComparer.OrdinalIgnoreCase);
+}
 
 internal static class ProviderScan
 {
@@ -158,6 +161,22 @@ internal static class ProviderScan
             if (!Allowed(name) || name != Path.GetFileName(dir)) throw new JsonException();
             Skills(Path.Combine(dir, "skills"), builtin ? "builtin" : "plugin", builtin ? "Antigravity" : name,
                 Version(manifest, ""), agent, builtin ? "内置" : Installed, Servers(dir, manifest, "mcp_config.json"));
+            if (!builtin && name == "migrated-settings")
+                Try("Antigravity 分发记录", () =>
+                {
+                    var folder = Path.GetFullPath(Path.Combine(dir, "skills"));
+                    var state = Json(Path.Combine(folder, ".skillshare-manifest.json"));
+                    if (state.ValueKind == JsonValueKind.Undefined) return;
+                    if (!state.TryGetProperty("managed", out var managed) || managed.ValueKind != JsonValueKind.Object)
+                        throw new JsonException();
+                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var entry in managed.EnumerateObject())
+                    {
+                        if (!Allowed(entry.Name) || entry.Value.GetString() is not { Length: 64 } hash ||
+                            !hash.All(char.IsAsciiHexDigit) || !names.Add(entry.Name)) throw new JsonException();
+                    }
+                    foreach (var key in names) result.ManagedCopies.Add(Path.Combine(folder, key));
+                });
         }
 
         string[] Servers(string dir, JsonElement manifest, string? fallback)
