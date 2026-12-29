@@ -5,10 +5,12 @@ namespace SkillCenter;
 
 internal sealed record CatalogData(string Version, List<CatalogAgent> Agents, List<CatalogRow> Rows, List<string> Warnings);
 internal sealed record CatalogAgent(string Id, string Name, string Target, string Path, string Mode, bool Enabled, bool Shared);
+internal sealed record Adoption(string Kind, string Reason, int Following, int Distinct, string SourceId, string[] Uncovered);
 internal sealed record CatalogRow(string Id, bool Managed, string Key, string Name, string Description, string Version,
     string Source, string Warning, List<CatalogCopy> Copies, List<string> Pending, List<string> Differences, string Hold = "")
 {
     public SkillOwner Owner { get; init; } = Managed ? SkillOwner.Central : SkillOwner.Local;
+    public Adoption? Adoption { get; init; }
     internal bool Intake => !Managed && Owner.Kind == "local";
 }
 internal sealed record CatalogCopy(string AgentId, string Path, string Version, string Label, string Detail,
@@ -174,7 +176,7 @@ internal static class Catalog
                 {
                     if (!packages.TryGetValue(resource.Bundle, out var owner))
                         owner = SkillOwner.Bundle(resource.Bundle, "", []);
-                    row = row with { Managed = false, Owner = owner with { Dependencies = row.Owner.Dependencies },
+                    row = row with { Managed = false, Adoption = null, Owner = owner with { Dependencies = row.Owner.Dependencies },
                         Pending = [], Source = "Skillshare 插件包" };
                 }
                 else if (resource.Local != null && external.Attached(resource.Local, associated, Agent))
@@ -235,6 +237,7 @@ internal static class Catalog
                 if (resource != null && copies.Any(c => c.Physical != local?.Physical &&
                     (c.Linked || c.Source.Length > 0 || sync.Explain(c).Label is "保留本地副本" or "其他工具维护")))
                     notes.Add("有独立维护或链接入口，匹配路径仅用于比对。");
+                bool needsReview = notes.Count > 0;
                 var versions = all.Select(s => s.Version).Distinct().ToArray();
                 if (versions.Any(string.IsNullOrWhiteSpace)) notes.Add("部分版本未知。");
                 if (versions.Count(v => v.Length > 0) > 1) notes.Add("版本不同。");
@@ -257,6 +260,41 @@ internal static class Catalog
                         advice.Attention, item.Files.Count, group, item.Dependencies, item.OptionalServers));
                 }
 
+                // Presence and matching hashes alone do not prove that an entry follows the central directory.
+                Adoption? Assess()
+                {
+                    int distinct = copies.Select(c => c.Physical).Distinct(Names).Count();
+                    if (resource != null)
+                    {
+                        if (copies.Count == 0) return null;
+                        int following = local is { Linked: false } ? copies.Count(c => c.Linked &&
+                            Names.Equals(c.Physical, local.Physical) && c.Issues.Count == 0) : 0;
+                        bool linked = following == copies.Count && !needsReview && pending.Count == 0;
+                        return new(linked ? "linked" : "partial", linked
+                            ? "这些入口指向同一份文件，修改中央版本会直接生效。"
+                            : "仅统计已核实指向中央文件的入口。独立副本和待新增目标请逐项核对。",
+                            following, distinct, "", []);
+                    }
+
+                    var present = entries.Select(e => e.AgentId).ToHashSet();
+                    var absent = agents.Where(a => a.Enabled && !present.Contains(a.Id)).Select(a => a.Id).ToArray();
+                    string reason = needsReview ? notes[0] :
+                        versions.Length != 1 ? "版本声明不一致，请核对文件。" :
+                        inventory.Incomplete ? "扫描不完整，请核对后刷新。" :
+                        copies.Any(c => c.Linked || !Names.Equals(c.Path, c.Physical)) ? "存在链接入口，请核对实际维护位置。" :
+                        copies.Any(c => c.Name != c.Folder || !Names.Equals(Path.GetDirectoryName(c.Path), c.Root.Directory))
+                            ? "名称或目录层级不同，请核对收集范围。" :
+                        entries.Any(e => e.Label != "仅在本机") || present.Count != entries.Count ||
+                            copies.Any(c => nonFlat.Contains(Agent(c).Target))
+                            ? "存在未确认的维护方式，请先核对各端状态。" : "";
+                    if (reason.Length > 0) return new("review", reason, 0, distinct, "", absent);
+                    var proposed = copies.Select(Agent).OrderByDescending(a => a.Shared).First();
+                    return new(distinct > 1 ? "same" : "single", distinct > 1
+                        ? "已扫描的目录和文件内容一致。只需收集一份，其他副本仍需核对。"
+                        : "仅发现一处本机副本，请确认是否需要跨端使用。",
+                        0, distinct, proposed.Id, absent);
+                }
+
                 var first = copies.FirstOrDefault();
                 string id = resource == null
                     ? Hash(copies.Select(s => new { s.Path, s.Physical, s.Name, s.Version, s.Source, s.Root.Owner,
@@ -269,6 +307,7 @@ internal static class Catalog
                     resource?.Source ?? copies.FirstOrDefault(s => s.Source.Length > 0)?.Source ?? "",
                     string.Join(" ", notes), entries, pending, differences)
                 {
+                    Adoption = Assess(),
                     Owner = (resource == null ? SkillOwner.Local : resource.Upstream ? SkillOwner.Upstream : SkillOwner.Central)
                         with
                         {

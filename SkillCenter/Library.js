@@ -302,7 +302,11 @@ function agentChooser(content) {
     content.append(line);
 }
 
-const attention = r => !external(r) && (r.warning || r.differences.length || r.copies.some(c => c.attention));
+function attention(r) {
+    if (external(r)) return false;
+    if (r.adoption && r.adoption.kind !== 'partial') return r.adoption.kind === 'review';
+    return r.warning || r.differences.length || r.copies.some(c => c.attention);
+}
 const agentName = id => agents.get(id)?.name || '未识别目录';
 const version = v => v || '无版本号';
 const holdName = r => r.hold === 'independent' ? '独立维护' : '已忽略';
@@ -423,9 +427,14 @@ function collectionLabel({ items, info, linked }, count = items.length) {
     const number = versions.size > 1 ? versions.has('') ? '部分版本未知' : '版本不一' :
         (plugin ? '包版本 ' : '技能版本 ') + ([...versions][0] || '未标注');
     const size = count === items.length ? count : count + ' / ' + items.length;
+    const intake = page === 'inbox' && items.every(r => !r.hold && r.adoption)
+        ? [['same', '可归并'], ['single', '单份'], ['review', '需核对']].flatMap(([kind, label]) => {
+            const total = items.filter(r => r.adoption.kind === kind).length;
+            return total ? [label + ' ' + total] : [];
+        }) : [];
     return span('grow collection',
         span('bar', el('strong', '', name), span('badge', size + ' 个技能'),
-            span('muted', number)),
+            span('muted', number), ...(intake.length ? [span('muted', intake.join('　'))] : [])),
         span('muted clip', origin), ...(linked ? [span('mcp-line', connectionText(items))] : []));
 }
 
@@ -452,7 +461,9 @@ function list() {
         central.concat(providers, discovered).filter(r => r.pending.includes(id) || r.copies.some(c => c.agentId === id))
             .map(r => forAgent(r, id));
     const filters = page === 'providers' ? { '全部': () => true } : page === 'inbox'
-        ? { '待处理': r => !r.hold, '需核对': r => !r.hold && attention(r), '处理记录': r => r.hold }
+        ? { '待处理': r => !r.hold,
+            '可归并': r => !r.hold && r.adoption?.kind === 'same',
+            '需核对': r => !r.hold && attention(r), '处理记录': r => r.hold }
         : { '全部': () => true, '需核对': attention, '待新增': r => page === 'agents' ? r.pending.includes(id) : r.pending.length };
     const tabs = $('#tabs');
     tabs.replaceChildren();
@@ -542,6 +553,8 @@ function summary(r, columns = [], grouped = false) {
     const shared = copies.filter(c => agents.get(c.agentId)?.shared);
     const title = span('grow', el('strong', 'clip', r.name));
     if (ownerKind(r) !== 'local') title.append(ownerBadge(r));
+    if (r.managed && !external(r) && !id && r.adoption?.following)
+        title.append(span('badge following', r.adoption.following + ' 个入口跟随中央库'));
     if (external(r) && !id) title.append(span('muted provider-state', r.owner.state));
     if (hasMcp(r) && (!grouped || !external(r))) title.append(span('mcp-line', connectionText([r])));
     if (page !== 'library' || central.length) title.append(span('muted clip', r.description || r.key || r.source));
@@ -566,6 +579,8 @@ function summary(r, columns = [], grouped = false) {
     if (external(r)) flag = '只读';
     else if (r.hold) flag = holdName(r);
     else if (id && r.managed && copies.length) flag = copies.some(c => c.attention) ? '需核对' : '有副本';
+    else if (page !== 'agents' && r.adoption?.kind === 'same') flag = '可归并';
+    else if (page !== 'agents' && r.adoption?.kind === 'linked') flag = '已跟随';
     else if (page !== 'agents' && attention(r)) flag = '需核对';
     else if (pending.length) flag = '待新增';
     cells.push(span('flag', span('badge' + (attention(r) ? ' amber' : ''), flag), ' ›'));
@@ -578,6 +593,22 @@ function closePanel() {
     const row = $('.selected');
     row?.classList.remove('selected');
     row?.focus();
+}
+
+function adoptionNote(r) {
+    const plan = r.adoption;
+    const heading = r.managed ? plan.following + ' / ' + r.copies.length + ' 个入口跟随中央库' :
+        plan.kind === 'same' ? '可归并 · ' + r.copies.length + ' 个入口' :
+        plan.kind === 'single' ? '单份技能' : '需核对 · ' + plan.distinct + ' 处本机副本';
+    const note = div('adoption ' + (plan.kind === 'review' ? 'check' : ''),
+        el('strong', '', heading), div('', plan.reason));
+    if (!r.managed && plan.sourceId) {
+        note.append(div('', '建议收集来源　' + agentName(plan.sourceId)));
+        if (plan.uncovered.length)
+            note.append(div('', '尚未发现同组副本　' + plan.uncovered.map(agentName).join('、') +
+                '。是否会新增以官方同步预览为准。'));
+    }
+    return note;
 }
 
 function panel(r) {
@@ -595,6 +626,7 @@ function panel(r) {
     pane.append(div('bar between panelbar', readOnly ? '技能详情 · 只读' : r.managed ? '技能详情' : '核对本机副本', close), body);
     body.append(ownerBadge(r));
     const owner = r.owner;
+    if (r.adoption && !readOnly && !r.hold) body.append(adoptionNote(r));
     if (readOnly) {
         body.append(div('subtitle', '技能版本　', el('strong', '', version(r.version))),
             div('subtitle provider-state', owner.state));
@@ -618,7 +650,9 @@ function panel(r) {
     if (owner?.dependencies?.length) body.append(div('subtitle mcp-dependencies', '依赖 MCP　' + owner.dependencies.join('、')));
     if (r.managed) body.append(div('subtitle', '中央版本　', el('strong', '', version(r.version))),
         div('path', r.key), div('path', r.source));
-    if (r.warning) body.append(div('warning', r.warning));
+    const reason = !readOnly && !r.hold && r.adoption?.reason;
+    const warning = reason && r.warning.startsWith(reason) ? r.warning.slice(reason.length).trim() : r.warning;
+    if (warning) body.append(div('warning', warning));
     if (r.differences.length) {
         body.append(el('details', 'diff', el('summary', '', '查看文件差异'),
             ...r.differences.map(d => div('path', d))));
@@ -641,6 +675,8 @@ function panel(r) {
             const info = connectionText([{ owner: c }]);
             if (info) entry.append(div('mcp-line', info));
         }
+        if (!readOnly && !r.hold && !r.managed && r.adoption?.sourceId === c.agentId)
+            entry.firstChild.append(span('badge following', '建议来源'));
         if (same.length) entry.append(div('blue', '同一目录　' + same.map(o => agentName(o.agentId)).join('、')));
         if (!readOnly && a?.target) {
             const collect = !r.managed && !r.hold && a.enabled;
@@ -659,7 +695,9 @@ function panel(r) {
     }
     const actions = div('bar actions');
     if (r.managed) {
-        actions.append(span('muted', '同步会核对整批变更，已有独立副本不一定被接管。请在官方页面确认。'),
+        actions.append(span('muted', r.adoption?.kind === 'linked'
+            ? '这些入口已使用中央文件。整批同步还会涉及其他技能，请先核对预览。'
+            : '同步会核对整批变更，已有独立副本不一定被接管。请在官方页面确认。'),
             action('核对整批同步', 'sync'), action('官方技能详情', 'skill', r.id, 'btn primary'));
     } else {
         actions.append(span('muted', '独立维护与忽略只记录本次发现，不更改文件或官方同步范围。'));

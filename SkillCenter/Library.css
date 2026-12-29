@@ -147,6 +147,12 @@ input { flex: 1; max-width: 300px; min-width: 165px; border: 1px solid #d8e0ec; 
 #panel { flex: 0 0 clamp(434px,38vw,550px); background: white; border-left: 1px solid var(--line); overflow-wrap: anywhere }
 .panelbar { padding: 11px 18px; border-bottom: 1px solid var(--line); font-weight: 600 }
 .panelbody { padding: 20px 23px; flex: 1; overflow: auto }
+.adoption { margin: 15px 0 12px; padding: 12px 14px; background: #edf5ff; border-radius: 9px;
+    color: #355373; font-size: 13px; overflow-wrap: anywhere }
+.adoption strong { display: block; font-size: 14px; color: #124fae; margin-bottom: 4px }
+.adoption.check { background: #fff6e6; color: #765324 }
+.adoption.check strong { color: #874c09 }
+.badge.following { background: #e2f5ee; color: #11684e }
 .panelbody p { margin: 5px 0 10px }
 .subtitle { margin-top: 7px; font-size: 13px }
 .entry { font-size: 13px; padding: 12px 0; border-bottom: 1px solid #e8edf5 }
