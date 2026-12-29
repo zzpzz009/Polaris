@@ -6,11 +6,13 @@ internal sealed record SyncAdvice(string Label, string Detail, bool Attention);
 
 internal sealed class SyncSnapshot
 {
-    private sealed record Change(string Folder, string Action, string Reason, string Kind, bool Foreign);
-    private sealed record Target(string Name, string Path, string Mode, bool Enabled, bool Uncertain, Change[] Changes);
+    internal sealed record Change(string Folder, string Action, string Reason, string Kind, bool Foreign);
+    internal sealed record Target(string Name, string Path, string Mode, bool Enabled, bool Uncertain, Change[] Changes);
 
     private readonly string source;
     private readonly List<Target> targets = [];
+    internal IReadOnlyList<Target> Targets => targets;
+    internal string Source => source;
     internal int TargetCount => targets.Count;
     internal int SourceCount { get; }
 
@@ -28,7 +30,7 @@ internal sealed class SyncSnapshot
         return value!;
     }
 
-    private static string? LocalPath(string path)
+    internal static string? LocalPath(string path)
     {
         if (!Path.IsPathFullyQualified(path) || !char.IsAsciiLetter(path[0])) return null;
         var result = Path.TrimEndingDirectorySeparator(path.Replace('/', '\\'));

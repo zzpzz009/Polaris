@@ -117,6 +117,23 @@ internal sealed class OfficialServer(string executable) : IDisposable
 
     internal async Task<SyncSnapshot> ReadSyncAsync(CancellationToken token)
     {
+        var (overview, targets, diff, _) = await ReadStateAsync(false, token).ConfigureAwait(false);
+        return SyncSnapshot.Parse(overview, targets, diff);
+    }
+
+    internal async Task<CatalogData> ReadCatalogAsync(List<Root> defaults, CancellationToken token)
+    {
+        var (overview, targets, diff, resources) = await ReadStateAsync(true, token).ConfigureAwait(false);
+        return await Task.Run(() =>
+        {
+            var roots = Catalog.Roots(overview, targets, defaults);
+            var inventory = InventoryScanner.Scan(roots, token);
+            return Catalog.Build(overview, targets, diff, resources, inventory, roots);
+        }, token).ConfigureAwait(false);
+    }
+
+    async Task<(string, string, string, string)> ReadStateAsync(bool includeLibrary, CancellationToken token)
+    {
         int pid;
         lock (gate)
         {
@@ -138,7 +155,8 @@ internal sealed class OfficialServer(string executable) : IDisposable
         var overview = await Read("api/overview").ConfigureAwait(false);
         var targets = await Read("api/targets?scope=all").ConfigureAwait(false);
         var diff = await Read("api/diff").ConfigureAwait(false);
-        return SyncSnapshot.Parse(overview, targets, diff);
+        var resources = includeLibrary ? await Read("api/resources?kind=skill").ConfigureAwait(false) : "";
+        return (overview, targets, diff, resources);
     }
 
     void OnExit(object? sender, EventArgs e)

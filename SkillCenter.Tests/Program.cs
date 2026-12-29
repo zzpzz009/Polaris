@@ -44,6 +44,8 @@ internal static class Program
             LedgerTests.Run(New("ledger"));
             ProbeTests.Run(New("probe"));
             SyncSnapshotTests.Run();
+            CatalogTests.Run();
+            LibraryTests.Run(temp);
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             var outcome=1;
             app.Startup+=async (_,_)=>{
