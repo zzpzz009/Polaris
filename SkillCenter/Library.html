@@ -32,6 +32,34 @@
       <section id="panel" aria-label="技能详情" hidden></section>
     </div>
   </main>
+  <template id="library-art">
+    <svg viewBox="0 0 260 160" aria-hidden="true" class="library-art">
+      <defs>
+        <linearGradient id="top-sheet" x2=".8" y2="1">
+          <stop stop-color="#fff"/><stop offset="1" stop-color="#e4f0ff"/>
+        </linearGradient>
+        <linearGradient id="blue-sheet" x2="1" y2=".6">
+          <stop stop-color="#73a5fc"/><stop offset="1" stop-color="#2864d4"/>
+        </linearGradient>
+        <path id="sheet" d="M66 51Q60 47 67 43L133 12Q140 9 147 12L214 43Q221 47 214 51L147 84Q140 87 133 84Z"/>
+      </defs>
+      <g stroke="#98b9ea" stroke-width="1" stroke-dasharray="3 5">
+        <path d="M2 91L138 156L260 98M39 49L140 1L244 49"/>
+        <path d="M34 115V69L77 48M234 122V85L255 75"/>
+      </g>
+      <use href="#sheet" y="58" fill="#b9d1f6" opacity=".56"/>
+      <use href="#sheet" y="48" fill="#7194d8"/>
+      <use href="#sheet" y="44" fill="url(#top-sheet)" stroke="#94b7eb" stroke-width="1"/>
+      <use href="#sheet" y="27" fill="#174bac"/>
+      <use href="#sheet" y="22" fill="url(#blue-sheet)"/>
+      <use href="#sheet" y="5" fill="#82a8e9"/>
+      <use href="#sheet" fill="url(#top-sheet)" stroke="#aac7f2" stroke-width="1"/>
+      <path d="M112 44L141 30L170 44L141 58Z" fill="#3675e0"/>
+      <path d="M112 51L141 65L170 51" stroke="#6796e4" stroke-width="3"/>
+      <path d="M55 15v14m-7-7h14m166 35v8m-4-4h8" stroke="#6394e7" stroke-width="2.6"/>
+      <circle cx="34" cy="93" r="3" fill="#97baf6"/><circle cx="211" cy="20" r="3" fill="#fff"/>
+    </svg>
+  </template>
   <script src="Library.js"></script>
 </body>
 </html>

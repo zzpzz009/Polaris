@@ -9,7 +9,7 @@
     <NuGetAudit>false</NuGetAudit>
     <ApplicationIcon>../src/Polaris.ico</ApplicationIcon>
     <Product>技能管理中心</Product>
-    <Version>0.5.0</Version>
+    <Version>0.5.1</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
