@@ -25,8 +25,8 @@ internal static class Program
             return;
         }
         var app=new Application();
-        var home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var data=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        app.Run(new MainWindow(InventoryScanner.Defaults(home),Path.Combine(data,"PolarisSkillCenter")));
+        app.Run(new CenterWindow(Path.Combine(data,"Programs","skillshare","skillshare.exe"),
+            Path.Combine(data,"PolarisSkillCenter")));
     }
 }

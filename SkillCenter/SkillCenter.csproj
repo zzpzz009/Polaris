@@ -9,10 +9,15 @@
     <NuGetAudit>false</NuGetAudit>
     <ApplicationIcon>../src/Polaris.ico</ApplicationIcon>
     <Product>技能管理中心</Product>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="vendor/WebView2/Microsoft.Web.WebView2.Core.dll" Private="true"/>
+    <Reference Include="Microsoft.Web.WebView2.Wpf" HintPath="vendor/WebView2/Microsoft.Web.WebView2.Wpf.dll" Private="true"/>
+    <None Update="vendor/WebView2/WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="vendor/WebView2/*.txt" Link="WebView2/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Skillshare-Polaris.json" LogicalName="PolarisTheme" />
     <Reference Include="YamlDotNet">
       <HintPath>vendor/YamlDotNet.dll</HintPath>
       <Private>true</Private>
