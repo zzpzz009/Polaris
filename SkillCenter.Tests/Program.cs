@@ -52,6 +52,7 @@ internal static class Program
             var outcome=1;
             app.Startup+=async (_,_)=>{
                 try{
+                    await LibraryCountTests.Run(temp).WaitAsync(TimeSpan.FromSeconds(25));
                     await RunUi(temp,args);
                     outcome=0;
                 }catch(Exception e){Console.Error.WriteLine(e);}
