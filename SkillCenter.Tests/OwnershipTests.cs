@@ -52,6 +52,55 @@ internal static class OwnershipTests
                 """{"resources":[]}""", new(installed,[]),[root],result,bundles);
         }
         var sameName = Build([copy]);
+        Check(McpDependencies.Optional("Optional SMTP server for live sessions.").Length==0 &&
+            McpDependencies.Optional("Optional renderer MCP server.").SequenceEqual(["renderer"]),
+            "non-MCP server is not an MCP hint");
+        var fixture = new Root("Samples", Directory.CreateDirectory(Path.Combine(temp,"samples")).FullName);
+        void Write(string folder, string name, string fields, string body = "")
+        {
+            string dir = Directory.CreateDirectory(Path.Combine(fixture.Directory,folder)).FullName;
+            File.WriteAllText(Path.Combine(dir,"SKILL.md"), $"---\nname: {name}\n{fields}\n---\n{body}");
+        }
+        const string author = "metadata: {author: studio-agent-skills}";
+        const string optional = "Optional separate-mcp server for live sessions.";
+        Write("first","studio-main",author + "\nversion: 1.0\ncompatibility: Works offline. " + optional +
+            " Optional Live-mcp server for live sessions.\nallowed-tools: [mcp__declared__read]");
+        Write("second","studio-main",author + "\nversion: 2.0");
+        Write("mismatch","studio-other","metadata: {author: another-agent-skills}");
+        Write("copy1","studio-mixed",author);
+        Write("copy2","studio-mixed","description: " + optional,"compatibility: " + optional);
+        Write("plain","studio-plain","description: " + optional, "compatibility: " + optional + "\n" + author);
+        Write("bad","studio-bad","metadata: {author: [studio-agent-skills]}\ncompatibility: Optional ../../bad server for live sessions.");
+        Write("long","studio-long","compatibility: Optional " + new string('x',129) + " server for live sessions.");
+        Write("nested","studio-nested","metadata: {compatibility: '" + optional + "'}\nauthor: studio-agent-skills");
+        Write("missing","studio-missing","version: 1");
+        Write("url","studio-url","compatibility: https://example.invalid.Optional fake server for live sessions.");
+        Write("conflict1","studio-art-paint",author);
+        Write("conflict2","studio-art-paint","metadata: {author: studio-art-agent-skills}");
+        Write("duplicate","studio-invalid",author + "\ncompatibility: " + optional + "\ncompatibility: bad");
+        var scanned = InventoryScanner.Scan([fixture]);
+        var samples = Catalog.Build(summary,config,diff,"""{"resources":[]}""",scanned,[fixture],result);
+        var main = samples.Rows.Single(r=>r.Name=="studio-main");
+        Check(main.Intake && main.Owner.Kind=="local" && main.Owner.Family=="studio-agent-skills" &&
+            main.Copies.Count==2 && main.Version=="" && main.Copies.Select(c=>c.Version).Order().SequenceEqual(["1.0","2.0"]),
+            "same family across versions retains local intake and individual versions");
+        Check(main.Owner.OptionalServers.SequenceEqual(["Live-mcp","separate-mcp"]) &&
+            main.Owner.Dependencies.SequenceEqual(["declared"]) && main.Owner.Servers.Length==0,
+            "optional package server is neither an owner nor a required dependency");
+        Check(main.Copies.Single(c=>c.Version=="1.0").OptionalServers?.Length==2 &&
+            main.Copies.Single(c=>c.Version=="2.0").OptionalServers?.Length==0 &&
+            main.Copies.Single(c=>c.Version=="2.0").Dependencies?.Length==0,
+            "MCP declaration belongs to its own copy");
+        Check(samples.Rows.Single(r=>r.Name=="studio-mixed").Copies.Count==2 &&
+            samples.Rows.Count(r=>r.Intake)==11 && samples.Rows.Where(r=>r!=main).All(r=>
+                r.Owner.Family=="" && r.Owner.OptionalServers.Length==0),
+            "mixed copies, wrong author, nested keys, prose, invalid and absent metadata give no hints");
+        Check(scanned.Items.Single(s=>s.Folder=="duplicate").Issues.Count>0,"invalid document rejected");
+        var plain = scanned.Items.Select(s=>s with {Family="",OptionalServers=[]}).ToList();
+        var unmarked = Catalog.Build(summary,config,diff,"""{"resources":[]}""",new(plain,[]),[fixture],result);
+        Check(unmarked.Rows.Single(r=>r.Name=="studio-main").Id==main.Id &&
+            scanned.Items.Select(Review.Fingerprint).SequenceEqual(plain.Select(Review.Fingerprint)),
+            "display fields do not affect fingerprint or intake identity");
         Check(sameName.Rows.Count==3 && sameName.Rows.Single(r=>r.Intake).Owner.Dependencies.Contains("separate"),
             "independent same name and MCP stay in intake");
         var external = sameName.Rows.Single(r=>r.Owner.Kind=="plugin");
@@ -71,6 +120,9 @@ internal static class OwnershipTests
         Check(linked.Rows.Count==2 && !linked.Rows.Any(r=>r.Intake) &&
             linked.Rows.Single(r=>r.Owner.Kind=="plugin").Copies.Count==2,"no duplicate intake via link or system folder");
         var source=copy with {Root=new("中央技能库",@"C:\pilot\src"), Path=@"C:\pilot\src\inspect",Physical=@"C:\pilot\src\inspect"};
+        var imported=Build([source with { Family="studio-agent-skills", OptionalServers=["studio-mcp"] }],"").Rows.Single(r=>r.Managed);
+        Check(imported.Owner.Family=="studio-agent-skills" && imported.Owner.OptionalServers.SequenceEqual(["studio-mcp"])
+            && imported.Owner.Kind=="central","imported source retains MCP display hints without changing owner");
         var central=Build([source],"").Rows.Single(r=>r.Managed);
         Check(central.Owner.Kind=="central" && central.Owner.Dependencies.Contains("separate"),"MCP dependency leaves central ownership");
         Check(Build([source],",\"type\":\"github\"").Rows.Single(r=>r.Managed).Owner.Kind=="upstream","official upstream");

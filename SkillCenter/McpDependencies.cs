@@ -8,6 +8,17 @@ namespace SkillCenter;
 // description is neither a dependency nor evidence of who owns the skill.
 internal static class McpDependencies
 {
+    // Display hints only, never promote an optional server to dependencies.
+    internal static string[] Optional(string compatibility)
+    {
+        if (compatibility.Length is 0 or > 4096) return [];
+        const string sentence = @"(?:\A\s*|(?<=[.!?])\s+)Optional ([A-Za-z0-9][A-Za-z0-9._-]{0,127})( MCP)? server(?: for live sessions)?\.(?=\s|\z)";
+        return Regex.Matches(compatibility, sentence, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            .Where(m => m.Groups[2].Success ||
+                m.Groups[1].Value.Split('-', '_', '.').Contains("mcp", StringComparer.OrdinalIgnoreCase))
+            .Select(m => m.Groups[1].Value).Distinct(StringComparer.Ordinal).Take(64).Order(StringComparer.Ordinal).ToArray();
+    }
+
     internal static string[] Read(string header, string? agentMetadata)
     {
         var servers = new HashSet<string>(StringComparer.Ordinal);

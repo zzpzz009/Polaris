@@ -8,6 +8,8 @@ public sealed record Skill(Root Root, string Folder, string Name, string Descrip
 {
     public List<string> Directories {get;init;}=[];
     internal string[] Dependencies { get; init; } = [];
+    internal string Family { get; init; } = "";
+    internal string[] OptionalServers { get; init; } = [];
 }
 public sealed record Inventory(List<Skill> Items, List<string> Warnings)
 {

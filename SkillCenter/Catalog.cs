@@ -12,7 +12,8 @@ internal sealed record CatalogRow(string Id, bool Managed, string Key, string Na
     internal bool Intake => !Managed && Owner.Kind == "local";
 }
 internal sealed record CatalogCopy(string AgentId, string Path, string Version, string Label, string Detail,
-    bool Attention, int Files, string Group);
+    bool Attention, int Files, string Group, string[]? Dependencies = null, string[]? OptionalServers = null,
+    string[]? Servers = null);
 
 internal static class Catalog
 {
@@ -253,7 +254,7 @@ internal static class Catalog
                     if (!groups.TryGetValue(item.Physical, out var group))
                         groups[item.Physical] = group = $"P{groups.Count + 1}";
                     entries.Add(new(agent.Id, item.Path, item.Version, advice.Label, advice.Detail,
-                        advice.Attention, item.Files.Count, group));
+                        advice.Attention, item.Files.Count, group, item.Dependencies, item.OptionalServers));
                 }
 
                 var first = copies.FirstOrDefault();
@@ -269,7 +270,15 @@ internal static class Catalog
                     string.Join(" ", notes), entries, pending, differences)
                 {
                     Owner = (resource == null ? SkillOwner.Local : resource.Upstream ? SkillOwner.Upstream : SkillOwner.Central)
-                        with { Dependencies = all.SelectMany(s => s.Dependencies).Distinct().Order().ToArray() }
+                        with
+                        {
+                            Dependencies = all.SelectMany(s => s.Dependencies).Distinct().Order().ToArray(),
+                            Family = (resource == null || local != null) && all.Select(s => s.Family).Distinct().Take(2).ToArray() is [var familyId]
+                                ? familyId : "",
+                            OptionalServers = resource == null
+                                ? all.SelectMany(s => s.OptionalServers).Distinct().Order(StringComparer.Ordinal).ToArray()
+                                : local?.OptionalServers ?? []
+                        }
                 };
             }
         }
