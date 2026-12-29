@@ -37,6 +37,7 @@ internal static class LibraryCountTests
     {
         var agent = new CatalogAgent("a", "Code", "code", "X:/skills", "copy", true, false);
         var plugin = new SkillOwner("plugin", "插件", "tools", "1.0", "已启用", [], [], "sample");
+        var builtin = new SkillOwner("builtin", "Codex 内置", "Codex", "", "内置", [], [], "Codex");
 
         static CatalogRow Row(string name, SkillOwner owner)
         {
@@ -74,8 +75,10 @@ internal static class LibraryCountTests
 
         var external = Enumerable.Range(1, 6).Select(i => Row($"tool-{i}", plugin)).ToList();
         await Check("external-only", Send(external), externalCount, "0/0/6");
-        await Check("mixed", Send([.. external, Row("first", SkillOwner.Central),
-            Row("second", SkillOwner.Upstream), Row("single", SkillOwner.Local)]), externalCount, "2/1/6");
+        await Check("mixed", Send([.. external.Take(5), Row("built-in", builtin),
+            Row("first", SkillOwner.Central), Row("second", SkillOwner.Upstream),
+            Row("single", SkillOwner.Local), Row("skipped", SkillOwner.Local) with { Hold = "ignored" },
+            Row("custom", SkillOwner.Local) with { Hold = "independent" }]), externalCount, "2/1/6");
 
         // One collapsed local series still contains three distinct skills.
         var series = Send([Row("pack", SkillOwner.Local), Row("pack-one", SkillOwner.Local),
