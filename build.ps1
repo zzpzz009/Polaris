@@ -1,6 +1,7 @@
 param([switch]$Stage)
 $ErrorActionPreference='Stop'
 $env:DOTNET_CLI_HOME=Join-Path $PSScriptRoot 'work/dotnet'
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH='false'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false'
 $env:APPDATA=$env:LOCALAPPDATA=$env:DOTNET_CLI_HOME
