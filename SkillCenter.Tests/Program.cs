@@ -45,6 +45,7 @@ internal static class Program
             ProbeTests.Run(New("probe"));
             SyncSnapshotTests.Run();
             CatalogTests.Run();
+            VersionTests.Run(New("versions"));
             LibraryTests.Run(temp);
             ProviderScanTests.Run(New("providers"));
             OwnershipTests.Run(New("ownership"));

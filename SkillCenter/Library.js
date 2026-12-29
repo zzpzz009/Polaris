@@ -650,6 +650,11 @@ function panel(r) {
     if (owner?.dependencies?.length) body.append(div('subtitle mcp-dependencies', '依赖 MCP　' + owner.dependencies.join('、')));
     if (r.managed) body.append(div('subtitle', '中央版本　', el('strong', '', version(r.version))),
         div('path', r.key), div('path', r.source));
+    if (r.managed && r.versionNote) {
+        const note = div('subtitle', r.versionNote + ' · 内容变化后刷新，自动升补丁号');
+        if (r.canSelfVersion) note.append(action('设为自维护', 'self-version', r.id, 'link'));
+        body.append(note);
+    }
     const reason = !readOnly && !r.hold && r.adoption?.reason;
     const warning = reason && r.warning.startsWith(reason) ? r.warning.slice(reason.length).trim() : r.warning;
     if (warning) body.append(div('warning', warning));

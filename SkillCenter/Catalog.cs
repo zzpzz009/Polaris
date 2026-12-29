@@ -11,6 +11,9 @@ internal sealed record CatalogRow(string Id, bool Managed, string Key, string Na
 {
     public SkillOwner Owner { get; init; } = Managed ? SkillOwner.Central : SkillOwner.Local;
     public Adoption? Adoption { get; init; }
+    internal Skill? CentralSkill { get; init; }
+    public string VersionNote { get; init; } = "";
+    public bool CanSelfVersion { get; init; }
     internal bool Intake => !Managed && Owner.Kind == "local";
 }
 internal sealed record CatalogCopy(string AgentId, string Path, string Version, string Label, string Detail,
@@ -307,6 +310,7 @@ internal static class Catalog
                     resource?.Source ?? copies.FirstOrDefault(s => s.Source.Length > 0)?.Source ?? "",
                     string.Join(" ", notes), entries, pending, differences)
                 {
+                    CentralSkill = local,
                     Adoption = Assess(),
                     Owner = (resource == null ? SkillOwner.Local : resource.Upstream ? SkillOwner.Upstream : SkillOwner.Central)
                         with
