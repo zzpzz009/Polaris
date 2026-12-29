@@ -7,7 +7,7 @@ const pages = {
     inbox: { name: '待纳管', filter: '待处理', query: '' },
     agents: { name: '智能体', filter: '全部', query: '' }
 };
-let data, agents, central, providers, discovered, currentAgent;
+let data, agents, central, providers, discovered, currentAgent, series;
 let page = 'library', selected = '';
 let scroll = 0, panelScroll = 0;
 
@@ -86,6 +86,13 @@ const external = r => r.owner?.kind === 'plugin' || r.owner?.kind === 'builtin';
 const ownerKind = r => external(r) ? r.owner.kind :
     !r.managed ? 'local' : r.owner?.kind === 'upstream' ? 'upstream' : 'central';
 
+// The migration container carries unrelated client settings, not a service for every imported skill.
+const migrated = o => o?.kind === 'plugin' && o.package === 'migrated-settings' && o.origin === 'Antigravity';
+function displayRow(r) {
+    if (!migrated(r.owner)) return r;
+    return { ...r, owner: { ...r.owner, packageServers: r.owner.servers, servers: [] }, copies: r.copies.map(c => ({ ...c, servers: [] })) };
+}
+
 function providerRank(r) {
     const state = r.owner.state || '';
     if (state.includes('已启用') || r.owner.kind === 'builtin') return 0;
@@ -99,12 +106,13 @@ window.receive = payload => {
         if (payload?.state === 'pending') return status('Skillshare 可能正在修改文件。请在官方页面核对结果，操作结束后再读取最新版本。', false, true);
         if (payload?.state !== 'ready' || !payload.data)
             return status(payload?.message || '未收到目录数据。');
-        data = payload.data;
+        data = { ...payload.data, rows: payload.data.rows.map(displayRow) };
         agents = new Map(data.agents.map(a => [a.id, a]));
         central = data.rows.filter(r => r.managed && !external(r));
         providers = data.rows.filter(external).sort((a, b) => providerRank(a) - providerRank(b));
         if (!providers.length && page === 'providers') page = 'library';
         discovered = data.rows.filter(r => !r.managed && !external(r));
+        series = indexSeries(data.rows);
         // Agent IDs belong to one snapshot only.
         currentAgent = data.agents.find(a => currentAgent && a.path === currentAgent.path && a.target === currentAgent.target)
             || data.agents.find(a => !a.shared) || data.agents[0];
@@ -147,18 +155,19 @@ function emptyLibrary(content) {
     if (open.length) {
         content.append(div('bar between section-title', el('h3', '', '本机发现'),
             button('link', () => showIntake(), '查看全部 ' + open.length + ' 组　›')),
-            div('box previews', ...sections(open).slice(0, 3).map(({ items }) => {
+            div('box previews', ...sections(open).slice(0, 3).map(section => {
+                const { items } = section;
                 const r = items[0];
                 if (items.length === 1) return button('item', () => showIntake(r.id), ...summary(r));
                 return button('item', () => {
                     showIntake();
-                    const group = Array.from(document.querySelectorAll('.mcp-group')).find(g => g.dataset.first === r.id);
+                    const group = Array.from(document.querySelectorAll('.skill-group')).find(g => g.dataset.first === r.id);
                     if (group) {
                         group.open = true;
                         group.querySelector('summary').focus();
                         group.scrollIntoView({ block: 'start' });
                     }
-                }, collectionLabel(items), span('blue', '查看系列　›'));
+                }, collectionLabel(section), span('blue', '查看系列　›'));
             })));
     }
     if (!data.rows.length) content.append(div('bar', action('重新读取', 'refresh'), action('管理目标', 'targets')));
@@ -249,6 +258,10 @@ function render() {
             clear.id = 'clear-package';
             clear.title = '取消筛选　' + config.package;
             toolbar.append(clear);
+            const shared = providers.find(r => r.owner.package === config.package &&
+                r.owner.origin === config.origin)?.owner.packageServers;
+            if (shared?.length) content.append(el('p', 'muted',
+                '迁移包的公共 MCP 配置　' + shared.join('、') + '。未据此推断单项依赖。'));
         }
     }
     const mcp = button('tab mcp-filter', () => {
@@ -307,35 +320,83 @@ function includesQuery(r, query) {
 // Grouping is only a way to browse the current view. IDs and commands always refer to one catalog row.
 const hasMcp = r => !!(r.owner?.servers?.length || r.owner?.dependencies?.length || r.owner?.optionalServers?.length);
 
-function sectionKey(r) {
-    const o = r.owner;
-    if (o?.kind === 'plugin' && o.package && o.origin)
-        return JSON.stringify([o.kind, o.origin, o.package]);
-    if (external(r) || !o?.family) return r.id;
-    const roots = r.copies.map(c => c.path.replace(/\\/g, '/').replace(/\/[^/]+$/, '').toLowerCase());
-    return JSON.stringify([ownerKind(r), o.family, r.source, [...new Set(roots)].sort()]);
+// Index the whole snapshot once. Filtering out the main skill must not break its series.
+function indexSeries(rows) {
+    const index = new Map(), scopes = new Map();
+    const parent = path => path.replace(/\\/g, '/').split('/').slice(0, -1).join('/').toLowerCase();
+    const title = stem => stem.charAt(0).toUpperCase() + stem.slice(1);
+    for (const r of rows) {
+        const o = r.owner;
+        if (!o) continue;
+        if (external(r) && !migrated(o)) {
+            if (o.kind === 'plugin' && o.package && o.origin)
+                index.set(r.id, { key: JSON.stringify([o.kind, o.origin, o.package]), name: o.package,
+                    origin: '插件 · ' + o.origin, plugin: true });
+            continue;
+        }
+        const paths = r.managed ? [r.key] : r.copies.map(c => c.path);
+        const roots = [...new Set(paths.map(parent))].sort();
+        const scope = JSON.stringify([ownerKind(r), o.origin, o.package, r.source, roots]);
+        if (o.family) {
+            index.set(r.id, { key: JSON.stringify([scope, 'author', o.family]),
+                name: title(o.family.replace(/-agent-skills$/, '')), origin: '技能系列 · ' + o.family });
+            continue;
+        }
+        if (!paths.length || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(r.name) || r.name.length > 128 ||
+            !paths.every(path => path.split(/[\\/]/).pop() === r.name)) continue;
+        if (!scopes.has(scope)) scopes.set(scope, []);
+        scopes.get(scope).push(r);
+    }
+    for (const [scope, members] of scopes) {
+        const names = new Set(members.map(r => r.name));
+        const candidates = new Map();
+        function add(stem, basis, row, main = false, release = '') {
+            const key = JSON.stringify([scope, stem, basis, release]);
+            if (!candidates.has(key)) candidates.set(key, { key, stem, basis, main, release, rows: [] });
+            candidates.get(key).rows.push(row);
+        }
+        for (const r of members) {
+            const parts = r.name.split('-');
+            const stem = parts[0];
+            if (parts.length > 1 && r.source?.includes('/' + stem + '-'))
+                add(stem, '同源仓库线索', r);
+            else if (parts.length > 1 && /^\d+\.\d+\.\d+$/.test(r.version) && r.copies.every(c => c.version === r.version))
+                add(stem, '同目录、同前缀和同版本', r, false, r.version);
+            // A companion can belong to a multi-part main name.
+            while (parts.length) {
+                const prefix = parts.join('-');
+                if (names.has(prefix)) add(prefix, '按主技能名推断', r, true);
+                parts.pop();
+            }
+        }
+        const ordered = [...candidates.values()].sort((a, b) =>
+            Number(b.main) - Number(a.main) || b.stem.length - a.stem.length);
+        for (const { key, stem, basis, release, rows } of ordered) {
+            const group = rows.filter(r => !index.has(r.id));
+            if (new Set(group.map(r => r.name)).size < 3) continue;
+            if (release) {
+                const topic = new RegExp('\\b' + stem + '\\b', 'i');
+                if (group.filter(r => topic.test(r.description)).length < 2) continue;
+            }
+            const source = group[0].owner.package || (group[0].managed ? '中央库' : '');
+            const item = { key, name: title(stem), origin: ['技能系列', source, basis].filter(Boolean).join(' · ') };
+            for (const r of group) index.set(r.id, item);
+        }
+    }
+    return index;
 }
 
 function sections(rows) {
-    const byKey = new Map(), result = [];
+    const byKey = new Map();
     for (const r of rows) {
-        const key = sectionKey(r);
-        if (!byKey.has(key)) byKey.set(key, []);
-        byKey.get(key).push(r);
+        const info = series.get(r.id);
+        const key = info?.key || r.id;
+        if (!byKey.has(key)) byKey.set(key, { info, items: [], linked: false });
+        const section = byKey.get(key);
+        section.items.push(r);
+        section.linked ||= hasMcp(r);
     }
-    const grouped = new Set();
-    for (const [key, items] of byKey)
-        if (items.length < 2 || !items.some(hasMcp)) byKey.delete(key);
-    for (const r of rows) {
-        const key = sectionKey(r);
-        if (grouped.has(key)) continue;
-        const items = byKey.get(key);
-        if (items) {
-            result.push({ items, linked: true });
-            grouped.add(key);
-        } else result.push({ items: [r], linked: hasMcp(r) });
-    }
-    return result;
+    return [...byKey.values()];
 }
 
 const relations = [['servers', '随包 MCP'], ['dependencies', '依赖 MCP'], ['optionalServers', '可选 MCP']];
@@ -355,20 +416,17 @@ function connectionText(items) {
     }).join('　');
 }
 
-function collectionLabel(items, count = items.length) {
-    const o = items[0].owner;
-    const plugin = o.kind === 'plugin';
-    const stem = plugin ? '' : o.family.replace(/-agent-skills$/, '');
-    const name = plugin ? o.package : stem.charAt(0).toUpperCase() + stem.slice(1);
-    const origin = plugin ? '插件 · ' + o.origin : '技能系列 · ' + o.family;
+function collectionLabel({ items, info, linked }, count = items.length) {
+    const { name, origin, plugin } = info;
     const versions = new Set(items.flatMap(r => plugin ? [r.owner.version] :
         [r.version, ...r.copies.map(c => c.version)]).map(v => v || ''));
-    const number = versions.size > 1 ? versions.has('') ? '部分版本未知' : '版本不一' : version([...versions][0]);
+    const number = versions.size > 1 ? versions.has('') ? '部分版本未知' : '版本不一' :
+        (plugin ? '包版本 ' : '技能版本 ') + ([...versions][0] || '未标注');
     const size = count === items.length ? count : count + ' / ' + items.length;
     return span('grow collection',
         span('bar', el('strong', '', name), span('badge', size + ' 个技能'),
-            span('muted', (plugin ? '包版本 ' : '技能版本 ') + number)),
-        span('muted clip', origin), span('mcp-line', connectionText(items)));
+            span('muted', number)),
+        span('muted clip', origin), ...(linked ? [span('mcp-line', connectionText(items))] : []));
 }
 
 // A client may have an independent copy without another client's declaration.
@@ -413,10 +471,10 @@ function list() {
     toggle.hidden = !state.mcpOnly && !rows.some(hasMcp);
     toggle.setAttribute('aria-pressed', !!state.mcpOnly);
     const matches = [];
-    for (const {items, linked} of groups) {
-        if (state.mcpOnly && !linked) continue;
-        const hits = items.filter(r => includesQuery(r, query));
-        if (hits.length) matches.push({ items, hits });
+    for (const section of groups) {
+        if (state.mcpOnly && !section.linked) continue;
+        const hits = section.items.filter(r => includesQuery(r, query));
+        if (hits.length) matches.push({ section, hits });
     }
     const visible = matches.flatMap(group => group.hits);
     const results = $('#results');
@@ -445,13 +503,14 @@ function list() {
             if (r === active) row.classList.add('selected');
             return row;
         }
-        for (const { items, hits } of matches) {
+        for (const { section, hits } of matches) {
+            const { items } = section;
             if (items.length === 1) {
                 results.append(skillButton(items[0], false));
                 continue;
             }
-            const group = el('details', 'mcp-group',
-                el('summary', '', collectionLabel(items, hits.length), span('chevron', '›')),
+            const group = el('details', section.linked ? 'skill-group mcp-group' : 'skill-group',
+                el('summary', '', collectionLabel(section, hits.length), span('chevron', '›')),
                 ...hits.map(r => skillButton(r, true)));
             group.dataset.first = items[0].id;
             group.open = !!query || !!state.package || hits.includes(active);
