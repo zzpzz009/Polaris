@@ -19,10 +19,12 @@ internal sealed partial class Shell
             var store=new ProjectStore(root);
             string file=Path.Combine(root,"view.json");
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var compare=new IssueComparison("清单和模型的标记不同","清单编号","A 版","模型编号","B 版",
+                "清单与模型标记不一致。","对照交付清单确认导出版本。","两份文件","清单 A、模型 B","来源是导出记录。");
             ProjectItem Item(string id,string name)=>new(id,name,"核对各版交付物与验收范围","已取得两版成果，签认待核","逐项对照输入和成果",
                 now-60,4,126,0,0,1,2,"仅在本机观察",now+1800,
                 [new(now,"修改","方案/示例.skp","有内容变化，设计内容待核")],
-                [new("example","两份记录的版本不一致","模型标识 A 与清单 B 需核对。","示例版次 A • B",now)],
+                [new("example","两份记录的版本不一致","模型标识 A 与清单 B 需核对。","示例版次 A • B",now){Comparison=id=="two"?compare:null}],
                 [new("initial",now,"独立预检","留作观察","本机分析员",4,36,812,500,130,
                     "原稿发生变化，待对照。","模拟差异","引文节选")],[new("task_plan.md","目标节选"),new("findings.md","依据节选"),new("progress.md","进度节选")]);
             var sample=new ProjectFeed(1,now-3600,now+3600,now,now+1200,false,
@@ -73,6 +75,8 @@ internal sealed partial class Shell
                 b.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
                 Wait(()=>true);Wait(()=>!view.Busy);
             }
+            C.Button ActionButtonByText(string label)=>Find<C.Button>(view).First(b=>b.IsVisible && b.Content is C.TextBlock t && t.Text.StartsWith(label));
+            C.TextBox VisibleComment()=>Find<C.TextBox>(view).Single(t=>t.IsVisible && !t.IsReadOnly);
             void Capture(string name){
                 var frame=(C.Border)shell.projectHost!.Child;
                 frame.UpdateLayout();
@@ -124,9 +128,30 @@ internal sealed partial class Shell
                 }
                 view.Navigate(item.Id,2);Wait(()=>true);
                 if(item.Issues.Length>0){
-                    var e=Find<C.Expander>(view).First(x=>Equals(x.Header,"查看原文与出处"));
+                    var issue=item.Issues[0];
+                    bool Visible(string value)=>Find<C.TextBlock>(view).Any(x=>x.IsVisible && x.Text==value);
+                    if(issue.Comparison is {} c)
+                        Assert(new[]{c.Heading,c.LeftLabel,c.Left,c.RightLabel,c.Right,c.Meaning,c.Action}.All(Visible) &&
+                            !Visible(c.Detail),"readable comparison "+width);
+                    Assert(!Find<C.TextBox>(view).Any(t=>t.IsVisible),"collapsed by default "+width);
+                    Capture("summary-"+width);
+                    Click(ActionButtonByText("查看依据"));
+                    if(issue.Comparison is {} proof)
+                        Assert(Visible(proof.Source) && Visible(proof.Detail) && Visible(proof.Location),"explanation "+width);
+                    var e=Find<C.Expander>(view).First(x=>Equals(x.Header,"技术原文与文件路径"));
                     e.IsExpanded=true;Wait(()=>true);
-                    Assert(Find<C.TextBox>(e).Any(x=>x.IsReadOnly && x.Text==item.Issues[0].Evidence),"evidence "+width);
+                    Assert(Find<C.TextBox>(e).Any(x=>x.IsVisible && x.IsReadOnly && x.Text==issue.Evidence),"evidence "+width);
+                    Click(ActionButtonByText("收起依据"));
+                    Click(ActionButtonByText("处理提醒"));
+                    Assert(Visible("保留待确认") && Visible("移出待确认") && Visible("还需核实") && Visible("补充遗漏") &&
+                        Visible("提醒有误") && Visible("已知，不再提醒") && Visible("已核对，提醒准确"),"choices "+width);
+                    Capture("feedback-"+width);
+                    if(live && item.Issues.Length>1){
+                        view.Navigate(item.Id,2,item.Issues[1].Id);Wait(()=>true);
+                        if(item.Issues[1].Comparison is {} other)Assert(Visible(other.Detail) && Visible(other.Action),"next comparison");
+                        Capture("next-"+width);
+                    }
+                    view.Navigate(item.Id,2);Wait(()=>true);
                 }
                 Capture("issues-"+width);
             }
@@ -138,13 +163,11 @@ internal sealed partial class Shell
                 Assert(shell.projectHost!.Visible && !shell.side.Visible,"notification route");
             }
             if(!live){
-                var form=Find<C.Expander>(view).First(x=>Equals(x.Header,"添加反馈"));
-                form.IsExpanded=true;Wait(()=>true);
-                var choice=Find<C.ComboBox>(form).Single();
-                var text=Find<C.TextBox>(form).Single();
-                var save=Find<C.Button>(form).Single();
-                choice.SelectedIndex=3;Click(save);Assert(!File.Exists(store.Feedback),"omission requires comment");
-                text.Text="核实版次";choice.SelectedIndex=2;
+                Click(ActionButtonByText("处理提醒"));
+                var text=VisibleComment();
+                var save=ActionButtonByText("保存反馈");
+                Click(ActionButtonByText("补充遗漏"));Click(save);Assert(!File.Exists(store.Feedback),"omission requires comment");
+                text.Text="核实版次";Click(ActionButtonByText("提醒有误"));
                 var before=File.ReadAllBytes(file);
                 shell.FormClosing+=(_,args)=>log.WriteLine($"close reason={args.CloseReason} saving={view.Saving} canceled={args.Cancel}");
                 save.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
@@ -154,10 +177,9 @@ internal sealed partial class Shell
                 Assert(shell.Visible && !shell.IsDisposed && shell.StatusText.Contains("已取消本次关闭"),"immediate close blocked by write");
                 shell.notifications.PerformClick();
                 Wait(()=>shell.side.Visible);
-                var edited=Find<C.Expander>(view).First(x=>Equals(x.Header,"添加反馈"));
-                var newInput=Find<C.TextBox>(edited).Single();
-                bool locked=!ReferenceEquals(form,edited) && !newInput.IsEnabled &&
-                    !Find<C.ComboBox>(edited).Single().IsEnabled && !Find<C.Button>(edited).Single().IsEnabled;
+                var newInput=VisibleComment();
+                bool locked=!ReferenceEquals(text,newInput) && !newInput.IsEnabled &&
+                    !ActionButtonByText("提醒有误").IsEnabled && !ActionButtonByText("保存反馈").IsEnabled;
                 if(!locked)newInput.Text="第二份草稿";
                 view.Navigate("one",0);
                 Assert(!view.IsEnabled && view.Current.Id=="two","save locks project switch");
@@ -174,7 +196,7 @@ internal sealed partial class Shell
                 var restart=new ProjectStore(root).Load()!;
                 Assert(restart.History.Single() is {Project:"two",Choice:"判断错误",Note:"核实版次"} &&
                     shell.projectCount==1 && File.ReadAllBytes(file).SequenceEqual(before),"feedback / restart / scope / read only");
-                view.Navigate("one",2);Wait(()=>true);Assert(Has("待核对") && !Has("已保存到本机"),"same issue id isolated");
+                view.Navigate("one",2);Wait(()=>true);Assert(Has("待确认") && !Has("已保存到本机"),"same issue id isolated");
                 var revision=list[0].Reviews[0];
                 Assert(ProjectBoard.ReviewKey(revision)!=ProjectBoard.ReviewKey(revision with {Diff="新版"}),"review revision isolation");
                 view.Navigate("one",3);Wait(()=>true);
@@ -264,8 +286,21 @@ internal sealed partial class Shell
                 foreach(var changed in new[]{oldIssue with {Time=now+1}, oldIssue with {Title="新标题"}, oldIssue with {Body="新正文"},oldIssue with {Evidence="新出处"}}){
                     Write(sample with {Projects=[first,list[1] with {Issues=[changed]}]});
                     Refresh();view.Navigate("two",2);Wait(()=>true);
-                    Assert(shell.projectCount==2 && Has("待核对"),"new issue observation reopens badge");
+                    Assert(shell.projectCount==2 && Has("待确认"),"new issue observation reopens badge");
                 }
+                var updatedIssue=oldIssue with {Comparison=compare with {Action="改查源图"}};
+                Write(sample with {Projects=[first,list[1] with {Issues=[updatedIssue]}]});
+                Refresh();
+                Assert(shell.projectCount==2 && Has("改查源图"),"comparison revision reopens");
+                foreach(var (label,count,index) in new[]{("还需核实",2,4),("补充遗漏",2,3),("提醒有误",1,2),("已知，不再提醒",1,1),("已核对，提醒准确",1,0)}){
+                    Click(ActionButtonByText(index==4?"处理提醒":"修改反馈"));
+                    Click(ActionButtonByText(label));
+                    VisibleComment().Text="测试说明";
+                    Click(ActionButtonByText("保存反馈"));
+                    Assert(shell.projectCount==count && store.Load()!.History.Last().Choice==ProjectStore.Choices[index],"feedback "+label);
+                }
+                Write(sample with {Projects=[first,list[1] with {Issues=[updatedIssue with {Comparison=null}]}]});
+                Refresh();Assert(Has(oldIssue.Body) && !Has("改查源图") && shell.projectCount==2,"plain fallback");
                 view.Navigate("one",3);Wait(()=>true);
                 var failed=revision with {Summary="",Diff="",State="回执或引文校验未通过，待复核"};
                 foreach(var error in new[]{list[0] with {Missing=1},list[0] with {Note="项目索引缺失或与末轮不同步"},
@@ -308,7 +343,7 @@ internal sealed partial class Shell
                 var reopened=secondShell.projectPage.RefreshAsync(true);
                 Wait(()=>reopened.IsCompleted);reopened.GetAwaiter().GetResult();
                 secondShell.projectPage.Navigate("two",2);Wait(()=>true);
-                Assert(secondShell.projectCount==1 && Find<C.Expander>(secondShell.projectPage).Any(x=>x.Header.ToString()!.Contains("已反馈")) &&
+                Assert(secondShell.projectCount==1 && Find<C.TextBlock>(secondShell.projectPage).Any(x=>x.IsVisible && x.Text=="已反馈") &&
                     new ProjectStore(root).Load()!.History.Count(x=>x.Project=="two" && x.Note=="核实版次")==1,"close after save, reopen app and reread once");
                 secondShell.Close();
             }

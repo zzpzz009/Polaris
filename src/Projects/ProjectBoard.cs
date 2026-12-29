@@ -122,8 +122,13 @@ internal sealed partial class ProjectBoard:C.Grid
         System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(content)));
     // Sampling counters are not part of a judgment on a project's stated direction.
     static string Key(ProjectItem p)=>Versioned("project",p.Name,p.Goal,p.Status,p.NextStep);
-    static string Key(ProjectIssue issue)=>Versioned("issue/"+issue.Id,
-        issue.Time.ToString(System.Globalization.CultureInfo.InvariantCulture),issue.Title,issue.Body,issue.Evidence);
+    static string Key(ProjectIssue issue){
+        var key=Versioned("issue/"+issue.Id,
+            issue.Time.ToString(System.Globalization.CultureInfo.InvariantCulture),issue.Title,issue.Body,issue.Evidence);
+        // Keep legacy feedback for plain issues. A new comparison is new evidence.
+        return issue.Comparison is {} c ? Versioned("issue/"+issue.Id,key,
+            c.Heading,c.LeftLabel,c.Left,c.RightLabel,c.Right,c.Meaning,c.Action,c.Source,c.Detail,c.Location) : key;
+    }
     internal static string ReviewKey(ProjectReview r)=>Versioned("review/"+r.Id,
         r.Title,r.Time.ToString(System.Globalization.CultureInfo.InvariantCulture),r.Model,r.State,r.Summary,r.Diff,r.Evidence);
     bool Pending(ProjectItem p,ProjectIssue issue)=>Last(p,Key(issue))?.Choice is null or "需要进一步调查" or "遗漏重要事项";
@@ -136,7 +141,9 @@ internal sealed partial class ProjectBoard:C.Grid
     void Render(bool top){
         var feed=snapshot!.Feed;
         bool ended=feed.Stopped||Now>=feed.End;
-        timing.Text=ended?"已停止  ·  末次更新 "+When(feed.Generated):
+        bool stale=feed.Projects.Any(p=>Health(feed,p,Now)=="数据过期");
+        timing.Foreground=stale?Amber:Muted;
+        timing.Text=stale?"数据过期  ·  上次更新 "+When(feed.Generated):ended?"已停止  ·  末次更新 "+When(feed.Generated):
             "每 30 分钟核对  ·  下轮 "+When(feed.Next)+"  ·  截止 "+When(feed.End);
         var count=feed.Projects.Sum(Count);
         bool warning=feed.Projects.Any(p=>Health(feed,p,Now) is not ("观察中" or "已停止"));
@@ -152,7 +159,7 @@ internal sealed partial class ProjectBoard:C.Grid
             Push(col,name,7);
             string state=Health(feed,p,Now);
             Push(col,Text(state+"  ·  "+When(p.Cut),12,state=="观察中"?Green:Amber),7);
-            Push(col,Text(p.Status,12,Muted,false,true),9);
+            Push(col,Text(state=="数据过期"?"上次采样后，尚未收到新的项目记录。":p.Status,12,Muted,false,true),9);
             var flag=Pill(n==0?"暂无待确认":$"{n} 项待确认",n>0?Amber:Muted,n>0?Warm:Soft);
             col.Children.Add(flag);
             var button=Button(col,()=>Navigate(p.Id,0),active?Tint:White);
@@ -187,12 +194,12 @@ internal sealed partial class ProjectBoard:C.Grid
         if(snapshot==null)return;
         var current=Current;
         var feed=snapshot.Feed;
-        var footer=message!=""?message:"仅在本机保存反馈  ·  未启用正式写回和自动派工  ·  快照 "+When(feed.Generated);
+        var footer=message!=""?message:"仅在本机记录判断，不会修改项目文件或自动派工  ·  快照 "+When(feed.Generated);
         notice.Text=compact?Health(feed,current,Now)+"  ·  "+When(current.Cut)+"  ·  "+footer:footer;
     }
     void Overview(ProjectItem p){
         var intro=Section(body,p.Name);
-        Push(intro,Text(p.Status,15,Blue,true,true),14);
+        Push(intro,Text(Health(snapshot!.Feed,p,Now)=="数据过期"?"上次采样时的记录  ·  "+p.Status:p.Status,15,Blue,true,true),14);
         var metrics=Grid(-1,-1,-1,-1);
         void Metric(int i,string label,string value){
             var stack=new C.StackPanel();
@@ -208,7 +215,7 @@ internal sealed partial class ProjectBoard:C.Grid
         var focus=Section(body,"需要确认");
         foreach(var i in p.Issues.Where(x=>Pending(p,x)).Take(3)){
             var line=Grid(-1,0);
-            Add(line,Text(i.Title,14,Ink,true,true),0);Add(line,Text("查看证据  ›",13,Blue),1);
+            Add(line,Text(i.Comparison?.Heading??i.Title,14,Ink,true,true),0);Add(line,Text(i.Comparison==null?"查看依据  ›":"查看对照  ›",13,Blue),1);
             Push(focus,Button(line,()=>Navigate(p.Id,2,i.Id),Warm),5);
         }
         if(Count(p)==0)Push(focus,Text("暂无待确认事项。可以在这里补充观察遗漏。",13,Muted,false,true));
@@ -246,11 +253,7 @@ internal sealed partial class ProjectBoard:C.Grid
             Feedback(empty,Key(p),"目标与阶段");
         }
         foreach(var issue in p.Issues.OrderByDescending(x=>x.Id==focusedIssue).ThenByDescending(x=>Pending(p,x))){
-            var box=Section(body,issue.Title);
-            Push(box,Text(When(issue.Time)+"   ·   "+(Pending(p,issue)?"待核对":"已记录反馈"),12,Amber));
-            Push(box,Text(issue.Body,14,Ink,false,true));
-            Expand(box,"查看原文与出处",issue.Evidence,issue.Id==focusedIssue);
-            Feedback(box,Key(issue),issue.Title);
+            IssueCard(p,issue);
         }
     }
     void Reviews(ProjectItem p){

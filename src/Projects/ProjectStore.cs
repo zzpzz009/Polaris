@@ -10,7 +10,11 @@ internal record ProjectItem(string Id,string Name,string Goal,string Status,stri
     ProjectChange[] Changes,ProjectIssue[] Issues,ProjectReview[] Reviews,ProjectRecord[] Records);
 internal record ProjectRecord(string Title,string Body);
 internal record ProjectChange(long Time,string Kind,string Title,string Body);
-internal record ProjectIssue(string Id,string Title,string Body,string Evidence,long Time);
+internal record ProjectIssue(string Id,string Title,string Body,string Evidence,long Time){
+    public IssueComparison? Comparison {get;init;}
+}
+internal record IssueComparison(string Heading,string LeftLabel,string Left,string RightLabel,string Right,
+    string Meaning,string Action,string Source,string Detail,string Location);
 internal record ProjectReview(string Id,long Time,string Title,string State,string Model,int Calls,double Seconds,
     long Input,long Cached,long Output,string Summary,string Diff,string Evidence);
 internal record ProjectFeedback(long Trial,string Project,string Subject,string Title,string Choice,string Note,long Time);
