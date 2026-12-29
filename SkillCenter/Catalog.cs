@@ -6,7 +6,11 @@ namespace SkillCenter;
 internal sealed record CatalogData(string Version, List<CatalogAgent> Agents, List<CatalogRow> Rows, List<string> Warnings);
 internal sealed record CatalogAgent(string Id, string Name, string Target, string Path, string Mode, bool Enabled, bool Shared);
 internal sealed record CatalogRow(string Id, bool Managed, string Key, string Name, string Description, string Version,
-    string Source, string Warning, List<CatalogCopy> Copies, List<string> Pending, List<string> Differences, string Hold = "");
+    string Source, string Warning, List<CatalogCopy> Copies, List<string> Pending, List<string> Differences, string Hold = "")
+{
+    public SkillOwner Owner { get; init; } = Managed ? SkillOwner.Central : SkillOwner.Local;
+    internal bool Intake => !Managed && Owner.Kind == "local";
+}
 internal sealed record CatalogCopy(string AgentId, string Path, string Version, string Label, string Detail,
     bool Attention, int Files, string Group);
 
@@ -15,7 +19,7 @@ internal static class Catalog
     private const string Central = "中央技能库";
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private sealed record Resource(string Key, string Name, string Version,
-        string Description, string Source, bool Disabled, Skill? Local);
+        string Description, string Source, bool Disabled, Skill? Local, string Bundle, bool Upstream);
 
     private static void Require(bool valid)
     {
@@ -65,7 +69,7 @@ internal static class Catalog
     }
 
     internal static CatalogData Build(string overview, string targets, string diff, string resources, Inventory inventory,
-        List<Root>? scannedRoots = null)
+        List<Root>? scannedRoots = null, ProviderResult? providers = null, string? bundles = null)
     {
         try
         {
@@ -76,6 +80,7 @@ internal static class Catalog
             var info = summary.RootElement;
             var list = config.RootElement;
             var warnings = new List<string>(inventory.Warnings);
+            if (providers != null) warnings.AddRange(providers.Warnings);
             if (inventory.Incomplete) warnings.Add("本机扫描不完整，请核对未读到的入口和链接。");
             var observedRoots = scannedRoots ?? inventory.Items.Select(s => s.Root).Distinct().ToList();
             var roots = Roots(overview, targets, observedRoots
@@ -133,17 +138,23 @@ internal static class Catalog
             if (inventory.Items.Count == 0) warnings.Add("未扫描到本机技能，请核实目录与读取权限。");
 
             var rows = new List<CatalogRow>();
+            var external = new ProviderCatalog(providers, agents);
+            var packages = SkillOwner.Bundles(bundles, warnings);
             var groups = new Dictionary<string, string>(StringComparer.Ordinal);
             // A direct flat-name match is a comparison slot, never evidence of ownership.
             var mapped = central.ToDictionary(r => r.Key, _ => new List<Skill>(), Names);
+            var packageKeys = central.Where(r => r.Bundle.Length > 0 ||
+                r.Local != null && external.IsProtected(r.Local)).Select(r => r.Key).ToHashSet(Names);
             var localOnly = sync.Targets.ToDictionary(t => t.Name, t => t.Changes
-                .Where(c => c.Kind == "skill" && c.Action is "local" or "prune")
+                .Where(c => c.Kind == "skill" && (c.Action is "local" or "prune" ||
+                    (c.Action == "skip" || c.Foreign) && packageKeys.Contains(c.Folder)))
                 .Select(c => c.Folder).ToHashSet(Names));
             var byPhysical = central.Where(r => r.Local?.Physical.Length > 0).ToLookup(r => r.Local!.Physical);
             var candidates = new List<Skill>();
             foreach (var item in others.Values)
             {
                 var agent = Agent(item);
+                if (external.Reserve(item, agent)) continue;
                 var physical = byPhysical[item.Physical].ToArray();
                 if (physical.Length == 1) mapped[physical[0].Key].Add(item);
                 else if (physical.Length == 0 && agent.Enabled && !nonFlat.Contains(agent.Target) &&
@@ -155,7 +166,21 @@ internal static class Catalog
             }
 
             foreach (var resource in central)
-                rows.Add(Row(resource, mapped[resource.Key]));
+            {
+                var associated = mapped[resource.Key];
+                var row = Row(resource, associated);
+                if (resource.Bundle.Length > 0)
+                {
+                    if (!packages.TryGetValue(resource.Bundle, out var owner))
+                        owner = SkillOwner.Bundle(resource.Bundle, "", []);
+                    row = row with { Managed = false, Owner = owner with { Dependencies = row.Owner.Dependencies },
+                        Pending = [], Source = "Skillshare 插件包" };
+                }
+                else if (resource.Local != null && external.Attached(resource.Local, associated, Agent))
+                    continue;
+                rows.Add(row);
+            }
+            rows.AddRange(external.Rows());
             foreach (var family in candidates.GroupBy(i => string.IsNullOrWhiteSpace(i.Name)
                 ? "path:" + i.Physical : "name:" + i.Name, Names))
                 rows.Add(Row(null, [.. family]));
@@ -241,7 +266,11 @@ internal static class Catalog
                     resource?.Description ?? first!.Description,
                     resource?.Version ?? (versions.Length == 1 ? versions[0] : ""),
                     resource?.Source ?? copies.FirstOrDefault(s => s.Source.Length > 0)?.Source ?? "",
-                    string.Join(" ", notes), entries, pending, differences);
+                    string.Join(" ", notes), entries, pending, differences)
+                {
+                    Owner = (resource == null ? SkillOwner.Local : resource.Upstream ? SkillOwner.Upstream : SkillOwner.Central)
+                        with { Dependencies = all.SelectMany(s => s.Dependencies).Distinct().Order().ToArray() }
+                };
             }
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or
@@ -276,9 +305,14 @@ internal static class Catalog
             string version = Field(row, "metadataVersion");
             if (version.Length > 0 && local?.Version.Length > 0 && version != local.Version)
                 warnings.Add($"{key} 的声明版本与官方元数据不符。");
+            var origin = Field(row, "source");
+            bool upstream = Field(row, "repoUrl").Length > 0 || Field(row, "repoKey").Length > 0 ||
+                Field(row, "type") is "github" or "git" or "gitlab" or "url" or "tracked" ||
+                (row.TryGetProperty("isInRepo", out var tracked) && tracked.ValueKind == JsonValueKind.True) ||
+                (Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" or "ssh" or "git");
             result.Add(new(key, name, local?.Version.Length > 0 ? local.Version : version,
-                description.Length > 0 ? description : local?.Description ?? "", Field(row, "source"),
-                row.GetProperty("disabled").GetBoolean(), local));
+                description.Length > 0 ? description : local?.Description ?? "", origin,
+                row.GetProperty("disabled").GetBoolean(), local, Field(row, "bundle"), upstream));
         }
         return result;
     }

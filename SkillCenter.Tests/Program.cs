@@ -46,6 +46,8 @@ internal static class Program
             SyncSnapshotTests.Run();
             CatalogTests.Run();
             LibraryTests.Run(temp);
+            ProviderScanTests.Run(New("providers"));
+            OwnershipTests.Run(New("ownership"));
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             var outcome=1;
             app.Startup+=async (_,_)=>{
