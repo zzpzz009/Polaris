@@ -252,8 +252,10 @@ internal sealed partial class ProjectBoard:C.Grid
             var empty=Section(body,"暂无待确认事项");
             Feedback(empty,Key(p),"目标与阶段");
         }
+        // Avoid decoding an entire project's archive when entering this tab.
+        int previews=0;
         foreach(var issue in p.Issues.OrderByDescending(x=>x.Id==focusedIssue).ThenByDescending(x=>Pending(p,x))){
-            IssueCard(p,issue);
+            IssueCard(p,issue,issue.Visual!=null && previews++<2);
         }
     }
     void Reviews(ProjectItem p){

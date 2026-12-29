@@ -34,6 +34,34 @@ internal sealed partial class Shell
                 if(!value)throw new InvalidOperationException(label);
                 log.WriteLine(label+" PASS");
             }
+            if(!live){
+                string folder=Directory.CreateDirectory(Path.Combine(root,"visuals")).FullName;
+                string ImageId(byte value){
+                    var png=new M.Imaging.PngBitmapEncoder();
+                    var pixels=Enumerable.Repeat(value,64*32).ToArray();
+                    png.Frames.Add(M.Imaging.BitmapFrame.Create(M.Imaging.BitmapSource.Create(64,32,96,96,M.PixelFormats.Gray8,null,pixels,64)));
+                    using var stream=new MemoryStream();
+                    png.Save(stream);
+                    byte[] content=stream.ToArray();
+                    var id=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(content));
+                    File.WriteAllBytes(Path.Combine(folder,id+".png"),content);
+                    return id;
+                }
+                var a=ImageId(90);
+                var b=ImageId(190);
+                JsonElement Pair(string other,int x=2)=>JsonSerializer.SerializeToElement(new{
+                    title="方案对照",left=new{label="甲",sha256=a},right=new{label="乙",sha256=other},
+                    focus=new{x,y=1,width=44,height=22}});
+                var valid=Pair(b);
+                Assert(IssuePictures.Load(folder,valid)!=null,"verified pair");
+                Assert(IssuePictures.Load(folder,Pair(a))==null && IssuePictures.Load(folder,Pair("../"+b))==null &&
+                    IssuePictures.Load(folder,Pair(b,int.MaxValue))==null && IssuePictures.Load(folder,Pair(b,-1))==null,
+                    "reject duplicate, path and out-of-bounds focus");
+                var wrong=Path.Combine(folder,new string('0',64)+".png");
+                File.Copy(Path.Combine(folder,b+".png"),wrong);
+                Assert(IssuePictures.Load(folder,Pair(new string('0',64)))==null,"reject changed image");
+                sample.Projects[1].Issues[0]=sample.Projects[1].Issues[0] with {Visual=valid};
+            }
             static void Wait(Func<bool> done){
                 var until=Environment.TickCount64+10000;
                 do{
@@ -66,8 +94,8 @@ internal sealed partial class Shell
                 return store.Load();
             });
             var view=shell.projectPage;
-            void Refresh(){
-                var task=view.RefreshAsync(true);
+            void Refresh(bool force=true){
+                var task=view.RefreshAsync(force);
                 Wait(()=>task.IsCompleted);task.GetAwaiter().GetResult();
             }
             bool Has(string value)=>Find<C.TextBlock>(view).Any(x=>x.Text.Contains(value));
@@ -134,6 +162,42 @@ internal sealed partial class Shell
                         Assert(new[]{c.Heading,c.LeftLabel,c.Left,c.RightLabel,c.Right,c.Meaning,c.Action}.All(Visible) &&
                             !Visible(c.Detail),"readable comparison "+width);
                     Assert(!Find<C.TextBox>(view).Any(t=>t.IsVisible),"collapsed by default "+width);
+                    var illustrated=item.Issues.Where(i=>i.Visual!=null).ToArray();
+                    log.WriteLine($"illustrated cards {illustrated.Length} at {width}");
+                    foreach(var example in illustrated){
+                        var host=Find<C.Border>(view).Single(card=>Equals(card.Tag,example.Id));
+                        C.Button Control(string title)=>Find<C.Button>(host).Single(b=>b.Content is C.TextBlock t && t.Text==title);
+                        if(host.Child is C.Button lazy)Click(lazy);
+                        C.Image[] Shown()=>Find<C.Image>(host).Where(i=>i.IsVisible && i.Source!=null).ToArray();
+                        Wait(()=>Shown().Length==2 || Find<C.TextBlock>(host).Any(t=>t.Text.Contains("对照图缺失")));
+                        var preview=Shown();
+                        Assert(preview.Length==2 && preview.All(i=>i.ActualWidth>0 && i.ActualHeight>0) &&
+                            (live || preview.All(i=>i.Source is M.Imaging.CroppedBitmap crop && crop.SourceRect==new W.Int32Rect(2,1,44,22))),
+                            "paired previews "+width);
+                        var actual=IssuePictures.Load(data.Visuals!,example.Visual!.Value)!;
+                        var buttons=Find<C.Button>(host).Where(b=>Find<C.TextBlock>(b).Any(t=>t.Text=="查看全图")).ToArray();
+                        Assert(buttons.Length==2,"two image actions "+width);
+                        static byte Pixel(M.Imaging.BitmapSource bitmap){
+                            var pixel=new byte[16];
+                            bitmap.CopyPixels(new W.Int32Rect(0,0,1,1),pixel,16,0);
+                            return pixel[0];
+                        }
+                        if(!live)Assert(Pixel((M.Imaging.BitmapSource)preview[0].Source)==90 &&
+                            Pixel((M.Imaging.BitmapSource)preview[1].Source)==190,"left / right preview pixels");
+                        bool Showing(IssuePicture picture)=>Visible(picture.Label) &&
+                            Shown().Single().Source is M.Imaging.BitmapSource bmp && bmp.PixelWidth==picture.Image.PixelWidth &&
+                            (live || Pixel(bmp)==(picture==actual.Left?90:190));
+                        Click(buttons[0]);
+                        Assert(Showing(actual.Left),"left full "+width);
+                        Capture("full-"+width);
+                        Click(Control("切换图片"));
+                        Assert(Showing(actual.Right),"right full "+width);
+                        Click(Control("返回对比"));
+                        Click(buttons[1]);
+                        Assert(Showing(actual.Right),"right direct "+width);
+                        Click(Control("返回对比"));
+                        Assert(Shown().Length==2 && !Has("对照图缺失"),"back to pair "+width);
+                    }
                     Capture("summary-"+width);
                     Click(ActionButtonByText("查看依据"));
                     if(issue.Comparison is {} proof)
@@ -331,6 +395,35 @@ internal sealed partial class Shell
                 File.WriteAllText(file,"{");
                 Refresh();Assert(Has("读取失败") && shell.projectCount==0,"corrupt data");
                 Write(sample);Refresh();Assert(shell.projectCount==1,"recovery");
+                var original=sample.Projects[1].Issues[0];
+                var otherFeed=Path.Combine(Directory.CreateDirectory(Path.Combine(root,"other")).FullName,"view.json");
+                File.Copy(file,otherFeed);
+                File.WriteAllText(store.Source,otherFeed);
+                Refresh(false);view.Navigate("two",2);
+                Wait(()=>Has("对照图缺失"));
+                Assert(Has("已反馈") && Has(compare.Heading) && shell.projectCount==1,"same feed in different folder / missing pair");
+                File.WriteAllText(store.Source,file);
+                Refresh(false);
+                string path=Path.Combine(root,"visuals",original.Visual!.Value.GetProperty("right").GetProperty("sha256").GetString()+".png");
+                using(var held=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.None)){
+                    Refresh();
+                    Wait(()=>Has("对照图缺失"));
+                    Assert(Has("已反馈") && Has(compare.Heading) && shell.projectCount==1,"locked right member keeps text and feedback");
+                }
+                Write(sample with {Projects=[sample.Projects[1] with {Issues=[
+                    original with {Id="first"},original with {Id="second"},original with {Id="third"}]}]});
+                Refresh();view.Navigate("two",2);
+                int Previews()=>Find<C.Image>(view).Count(x=>x.IsVisible && x.Source!=null);
+                Wait(()=>Previews()==4);
+                Click(ActionButtonByText("查看对照图"));
+                Wait(()=>Previews()==6);
+                Assert(Previews()==6,"additional pictures on demand");
+                sample.Projects[1].Issues[0]=original with {Visual=JsonSerializer.SerializeToElement(new{title=4})};
+                Write(sample);Refresh();view.Navigate("two",2);
+                Wait(()=>Has("对照图缺失"));
+                Assert(Has("已反馈") && Has(compare.Heading) && shell.projectCount==1,"broken image keeps text and feedback");
+                sample.Projects[1].Issues[0]=original with {Visual=null};
+                Write(sample);Refresh();Assert(Has("已反馈") && !Has("对照图缺失"),"no image keeps earlier feedback");
             }
             shell.SelectTab(null);
             Assert(!shell.projectHost!.Visible && shell.home.Visible,"exit");
