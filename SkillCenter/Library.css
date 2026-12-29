@@ -29,7 +29,6 @@ aside button { width: 100%; padding: 11px 12px; margin-bottom: 6px; border-radiu
 aside b { margin-left: auto; font-size: 12px; color: var(--blue); background: white; padding: 1px 6px; border-radius: 11px }
 aside b:empty { display: none }
 [aria-current=page], .tab[aria-pressed=true] { background: #dfeafe; color: #124fae; font-weight: 600 }
-nav button[aria-current=page] { box-shadow: inset 3px 0 #306ace; background: #e6efff }
 aside>button { margin-top: auto }
 footer { border-top: 1px solid var(--line); padding: 14px 10px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
 footer button { padding: 4px 0; width: auto; color: var(--muted) }
