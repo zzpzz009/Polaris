@@ -92,15 +92,15 @@ internal sealed partial class ProjectBoard:C.Grid
         Push(empty,Text("数据源配置　"+store.Source,12,Muted,false,true));
     }
     internal Task RefreshAsync(bool force)=>Dispatcher.InvokeAsync(()=>ReadAsync(force)).Task.Unwrap();
-    async Task ReadAsync(bool force,ProjectFeedback? saved=null){
-        if(reading || (saving && saved==null))return;
+    async Task ReadAsync(bool force,ProjectFeedback? saved=null,bool afterDecision=false){
+        if(reading || (saving && saved==null && !afterDecision))return;
         reading=true;
         try{
             var data=await Task.Run(read);
             if(data==null){Empty("尚未连接项目观察");badge(0,"");return;}
             var f=data.Feed;
-            var state=string.Join("/",f.Projects.Select(p=>Health(f,p,Now)));
-            var id=data.Fingerprint+state;
+            var state=string.Join("/",f.Projects.Select(p=>Health(f,p,Now)+Resolution.Expired(f,p,Now)));
+            var id=data.Fingerprint+state+(data.DecisionStamp??"unavailable");
             if(id==stamp && !force)return;
             if(snapshot?.Feed.Start!=f.Start || !f.Projects.Any(p=>p.Id==selected)){
                 selected=f.Projects[0].Id;tab=0;shown=20;
@@ -131,7 +131,8 @@ internal sealed partial class ProjectBoard:C.Grid
     }
     internal static string ReviewKey(ProjectReview r)=>Versioned("review/"+r.Id,
         r.Title,r.Time.ToString(System.Globalization.CultureInfo.InvariantCulture),r.Model,r.State,r.Summary,r.Diff,r.Evidence);
-    bool Pending(ProjectItem p,ProjectIssue issue)=>Last(p,Key(issue))?.Choice is null or "需要进一步调查" or "遗漏重要事项";
+    bool Pending(ProjectItem p,ProjectIssue issue)=>issue.Resolution is {} r ?
+        r.NeedsInput && !snapshot!.Waiting(p,r) : Last(p,Key(issue))?.Choice is null or "需要进一步调查" or "遗漏重要事项";
     int Count(ProjectItem p)=>p.Issues.Count(i=>Pending(p,i));
     internal void Navigate(string project,int section,string issue=""){
         if(saving)return;
@@ -194,7 +195,8 @@ internal sealed partial class ProjectBoard:C.Grid
         if(snapshot==null)return;
         var current=Current;
         var feed=snapshot.Feed;
-        var footer=message!=""?message:"仅在本机记录判断，不会修改项目文件或自动派工  ·  快照 "+When(feed.Generated);
+        var footer=message!=""?message:(current.Issues.Any(i=>i.Resolution!=null)?"仅更新 Polaris 项目记录并调查，不改业务原件":
+            "仅在本机记录判断，不会修改项目文件或自动派工")+"  ·  快照 "+When(feed.Generated);
         notice.Text=compact?Health(feed,current,Now)+"  ·  "+When(current.Cut)+"  ·  "+footer:footer;
     }
     void Overview(ProjectItem p){
@@ -215,7 +217,8 @@ internal sealed partial class ProjectBoard:C.Grid
         var focus=Section(body,"需要确认");
         foreach(var i in p.Issues.Where(x=>Pending(p,x)).Take(3)){
             var line=Grid(-1,0);
-            Add(line,Text(i.Comparison?.Heading??i.Title,14,Ink,true,true),0);Add(line,Text(i.Comparison==null?"查看依据  ›":"查看对照  ›",13,Blue),1);
+            Add(line,Text(i.Resolution?.Question??i.Comparison?.Heading??i.Title,14,Ink,true,true),0);
+            Add(line,Text(i.Resolution is {} r?r.Status+"  ›":i.Comparison==null?"查看依据  ›":"查看对照  ›",13,Blue),1);
             Push(focus,Button(line,()=>Navigate(p.Id,2,i.Id),Warm),5);
         }
         if(Count(p)==0)Push(focus,Text("暂无待确认事项。可以在这里补充观察遗漏。",13,Muted,false,true));
@@ -246,7 +249,7 @@ internal sealed partial class ProjectBoard:C.Grid
             if(before!=null)Push(empty,Text(before.Title+"，已计入接入时的资料清单。",13,Muted,false,true),6);
             foreach(var issue in p.Issues.Where(i=>Pending(p,i) && i.HasPictures).Take(3)){
                 var link=Grid(-1,10,0);
-                Add(link,Text(issue.Comparison?.Heading??issue.Title,14,Ink,true,true),0);
+                Add(link,Text(issue.Resolution?.Question??issue.Comparison?.Heading??issue.Title,14,Ink,true,true),0);
                 Add(link,Text("查看对照图  ›",13,Blue,true),2);
                 Push(empty,Button(link,()=>Navigate(p.Id,2,issue.Id),Tint),0);
             }
