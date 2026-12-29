@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>技能管理中心</title>
+  <link rel="stylesheet" href="Library.css">
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+      Skillshare
+    </div>
+    <nav aria-label="技能管理">
+      <button data-page="library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C8 3 4 4 2 5v14q5-2 10 0 5-2 10 0V5q-6-2-10 1v13"/></svg>技能库<b></b></button>
+      <button data-page="inbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14 6 4h12l4 10v6H2ZM2 14h6l2 3h4l2-3h6"/></svg>待纳管<b></b></button>
+      <button data-page="agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v6H8zM12 9v4m-7 3v-3h14v3M2 16h6v5H2zm14 0h6v5h-6z"/></svg>智能体<b></b></button>
+    </nav>
+    <button data-action="advanced"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6m4 0h8M3 17h10m4 0h4M9 4h4v4H9zM13 15h4v4h-4z"/></svg>高级管理</button>
+    <footer><span id="version"></span><button data-action="diagnostics">详细诊断</button></footer>
+  </aside>
+  <main>
+    <header>
+      <span>技能管理中心　/　<strong id="crumb">技能库</strong></span>
+      <button data-action="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></svg>刷新</button>
+    </header>
+    <div id="work">
+      <section id="page" aria-label="当前工作区">
+        <div id="content"><p class="empty" role="status">正在读取技能库…</p></div>
+      </section>
+      <section id="panel" aria-label="技能详情" hidden></section>
+    </div>
+  </main>
+  <script src="Library.js"></script>
+</body>
+</html>

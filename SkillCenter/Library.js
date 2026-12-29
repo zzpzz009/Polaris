@@ -1,0 +1,368 @@
+'use strict';
+
+const $ = selector => document.querySelector(selector);
+const pages = {
+    library: { name: '技能库', filter: '全部', query: '' },
+    inbox: { name: '待纳管', filter: '待处理', query: '' },
+    agents: { name: '智能体', filter: '全部', query: '' }
+};
+let data, agents, central, discovered, currentAgent;
+let page = 'library', selected = '';
+let scroll = 0, panelScroll = 0;
+
+// Only trusted literals choose tags, classes and actions. All catalog text is appended as text.
+function el(tag, cls, ...children) {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.append(...children);
+    return node;
+}
+const span = (cls, ...children) => el('span', cls, ...children);
+const div = (cls, ...children) => el('div', cls, ...children);
+
+function button(cls, handler, ...children) {
+    const b = el('button', cls, ...children);
+    b.addEventListener('click', handler);
+    return b;
+}
+
+function post(action, id = '') {
+    try {
+        const command = { action, id };
+        if (action === 'target' && selected) command.row = selected;
+        window.chrome.webview.postMessage(command);
+    } catch {
+        status('无法连接技能管理中心，请重新打开窗口。');
+    }
+}
+
+function action(label, name, id = '', cls = 'btn') {
+    const b = button(cls, () => post(name, id), label);
+    b.dataset.action = name;
+    return b;
+}
+
+function navState() {
+    $('#crumb').textContent = pages[page].name;
+    const counts = data && {
+        library: central.length,
+        inbox: discovered.filter(r => !r.hold).length,
+        agents: data.agents.filter(a => !a.shared).length
+    };
+    for (const b of document.querySelectorAll('[data-page]')) {
+        const key = b.dataset.page;
+        b.disabled = !data;
+        b.setAttribute('aria-current', key === page ? 'page' : 'false');
+        b.querySelector('b').textContent = counts ? counts[key] : '';
+    }
+    $('#version').textContent = data?.version ? 'Skillshare ' + data.version : '';
+}
+
+function status(message, loading = false, pending = false) {
+    data = null;
+    navState();
+    $('#panel').hidden = true;
+    $('#page').inert = false;
+    const block = div('empty', el('h2', '', pending ? '请核对官方操作结果' : loading ? '正在读取技能库…' : '暂时无法读取技能库'),
+        el('p', 'muted', message || ''));
+    block.setAttribute('role', loading ? 'status' : 'alert');
+    if (pending) block.append(div('bar center', action('返回官方页面', 'advanced'),
+        action('已确认操作结束，重新读取', 'confirmed', '', 'btn primary')));
+    else if (!loading) block.append(div('bar center', action('重试', 'refresh', '', 'btn primary'),
+        action('打开官方界面', 'advanced'), action('只读诊断', 'diagnostics')));
+    $('#content').replaceChildren(block);
+}
+
+function remember() {
+    if (!data) return;
+    scroll = $('#page').scrollTop;
+    panelScroll = $('.panelbody')?.scrollTop || 0;
+}
+
+window.receive = payload => {
+    remember();
+    try {
+        if (payload?.state === 'loading') return status(payload.message, true);
+        if (payload?.state === 'pending') return status('Skillshare 可能正在修改文件。请在官方页面核对结果，操作结束后再读取最新版本。', false, true);
+        if (payload?.state !== 'ready' || !payload.data)
+            return status(payload?.message || '未收到目录数据。');
+        data = payload.data;
+        agents = new Map(data.agents.map(a => [a.id, a]));
+        central = data.rows.filter(r => r.managed);
+        discovered = data.rows.filter(r => !r.managed);
+        // Agent IDs belong to one snapshot only.
+        currentAgent = data.agents.find(a => currentAgent && a.path === currentAgent.path && a.target === currentAgent.target)
+            || data.agents.find(a => !a.shared) || data.agents[0];
+        const expanded = $('.diff')?.open;
+        render();
+        if (expanded && $('.diff')) $('.diff').open = true;
+        $('#page').scrollTop = scroll;
+        if ($('.panelbody')) $('.panelbody').scrollTop = panelScroll;
+    } catch {
+        status('目录数据无法显示，请刷新或查看只读诊断。');
+    }
+};
+
+function navigate(key) {
+    page = key;
+    selected = '';
+    render();
+    $('#page').scrollTop = 0;
+}
+
+function render() {
+    navState();
+    const content = $('#content');
+    const config = pages[page];
+    const library = page === 'library', inbox = page === 'inbox';
+    const tools = div('bar');
+    const heading = el('h1', '', config.name);
+    content.replaceChildren(div('bar between', heading, tools));
+    if (library) {
+        tools.append(action('检查更新', 'updates'), action('核对整批同步', 'sync'), action('＋ 安装技能', 'install', '', 'btn primary'));
+        if (central.length)
+            content.append(el('p', 'lead', '更新中央版本可能立即影响链接目录。同步范围以官方整批预览为准，搜索和筛选不会缩小范围。'));
+    } else if (inbox) {
+        content.append(el('p', 'lead', '核对本机副本，选择一份作为收集来源。独立维护与忽略可在处理记录中恢复。'));
+    } else {
+        tools.append(action('管理目标', 'targets'));
+        content.append(el('p', 'lead', '按目录查看已有副本和待新增项。是否已由智能体加载，需在对应客户端核实。'));
+    }
+    if (data.warnings.length) {
+        content.append(el('details', 'warning', el('summary', '', '部分本机入口需要核实 · 查看 ' + data.warnings.length + ' 条提示'),
+            ...data.warnings.map(w => el('p', '', w)), action('详细诊断', 'diagnostics', '', 'link')));
+    }
+    if (library && !central.length) {
+        const open = discovered.filter(r => !r.hold);
+        content.append(div('banner', el('h2', '', '中央技能库还是空的'),
+            el('p', '', open.length ? '发现 ' + open.length + ' 组待纳管技能，先选一组核对本机版本。' :
+                '可安装新技能，或到待纳管查看本机发现和处理记录。'),
+            button('btn primary', () => { pages.inbox.filter = '待处理'; navigate('inbox'); }, '查看待纳管　→')));
+        if (open.length) content.append(el('h3', '', '本机发现'), div('box', ...open.slice(0, 3).map(r =>
+            button('item', () => {
+                pages.inbox.query = '';
+                pages.inbox.filter = '待处理';
+                selected = r.id;
+                page = 'inbox';
+                render();
+            }, ...summary(r)))));
+        if (!data.rows.length) content.append(div('bar', action('重新读取', 'refresh'), action('管理目标', 'targets')));
+        selected = '';
+        return panel();
+    }
+    if (page === 'agents') agentChooser(content);
+    const input = el('input', '');
+    input.type = 'search';
+    input.placeholder = '搜索技能、来源或目录';
+    input.setAttribute('aria-label', input.placeholder);
+    input.value = config.query;
+    input.addEventListener('input', () => {
+        config.query = input.value;
+        list();
+    });
+    const tabs = div('bar tabs');
+    tabs.id = 'tabs';
+    const results = div('box');
+    results.id = 'results';
+    content.append(div('toolbar bar between', tabs, input), results);
+    list();
+}
+
+function agentChooser(content) {
+    for (const shared of [false, true]) {
+        const choices = data.agents.filter(a => a.shared === shared);
+        if (!choices.length) continue;
+        if (shared) content.append(el('h3', '', '共享目录'));
+        const grid = div('choices');
+        for (const a of choices) {
+            const state = !a.target ? '仅本机' : a.enabled ? a.mode || '已启用' : '已禁用';
+            const b = button('agent', () => {
+                currentAgent = a;
+                selected = '';
+                render();
+            }, el('strong', 'clip', a.name), span('muted clip', state));
+            b.title = a.path;
+            b.setAttribute('aria-pressed', a === currentAgent);
+            grid.append(b);
+        }
+        content.append(grid);
+    }
+    if (!currentAgent) return;
+    const a = currentAgent;
+    const line = div('bar', span('path grow', a.path));
+    if (a.target) line.append(action('目标详情', 'target', a.id, 'link'));
+    content.append(line);
+}
+
+const attention = r => r.warning || r.differences.length || r.copies.some(c => c.attention);
+const agentName = id => agents.get(id)?.name || '未识别目录';
+const version = v => v || '无版本号';
+const holdName = r => r.hold === 'independent' ? '独立维护' : '已忽略';
+
+function includesQuery(r, query) {
+    return !query || [r.name, r.key, r.description, r.version, r.source, r.warning, ...r.differences,
+        ...r.pending.map(agentName),
+        ...r.copies.flatMap(c => [agentName(c.agentId), c.version, c.path, c.label, c.detail])]
+        .some(value => value.toLowerCase().includes(query));
+}
+
+function list() {
+    const state = pages[page];
+    const id = currentAgent?.id;
+    const rows = page === 'library' ? central : page === 'inbox' ? discovered :
+        data.rows.filter(r => r.pending.includes(id) || r.copies.some(c => c.agentId === id));
+    const filters = page === 'inbox'
+        ? { '待处理': r => !r.hold, '需核对': r => !r.hold && attention(r), '处理记录': r => r.hold }
+        : { '全部': () => true, '需核对': attention, '待新增': r => page === 'agents' ? r.pending.includes(id) : r.pending.length };
+    const tabs = $('#tabs');
+    tabs.replaceChildren();
+    for (const [label, match] of Object.entries(filters)) {
+        const b = button('tab', () => {
+            state.filter = label;
+            selected = '';
+            list();
+        }, label, span('', rows.filter(match).length));
+        b.setAttribute('aria-pressed', state.filter === label);
+        tabs.append(b);
+    }
+    const query = state.query.trim().toLowerCase();
+    const visible = rows.filter(r => filters[state.filter](r) && includesQuery(r, query));
+    const results = $('#results');
+    results.replaceChildren();
+    const active = visible.find(r => r.id === selected);
+    if (!active) selected = '';
+    if (!visible.length) {
+        const msg = query ? '没有匹配的技能' : page === 'inbox' && state.filter === '待处理' ?
+            '没有待处理的技能' : '当前范围没有技能';
+        results.append(div('empty', msg, div('bar center', action('刷新列表', 'refresh', '', 'link'))));
+    } else {
+        const columns = page === 'library' ? data.agents.filter(a => !a.shared &&
+            central.some(r => r.pending.includes(a.id) || r.copies.some(c => c.agentId === a.id))) : [];
+        const matrix = columns.length > 0 && columns.length <= 6;
+        if (matrix) results.append(div('matrix head', span('grow', '技能'), span('ver', '中央版本'),
+            ...columns.map(a => span('agentcol clip', a.name)), span('flag', '状态')));
+        for (const r of visible) {
+            const row = button(matrix ? 'item matrix' : 'item', () => {
+                selected = r.id;
+                $('.selected')?.classList.remove('selected');
+                row.classList.add('selected');
+                panel(r);
+                row.scrollIntoView({ block: 'nearest' });
+            }, ...summary(r, matrix ? columns : []));
+            if (r === active) row.classList.add('selected');
+            results.append(row);
+        }
+    }
+    panel(active);
+}
+
+function summary(r, columns = []) {
+    const id = page === 'agents' ? currentAgent.id : null;
+    const copies = r.copies.filter(c => id === null || id === c.agentId);
+    const pending = r.pending.filter(k => id === null || id === k);
+    const notes = copies.map(c => [agentName(c.agentId), version(c.version), c.label].join(' '));
+    notes.push(...pending.map(k => agentName(k) + ' 待新增'));
+    const shared = copies.filter(c => agents.get(c.agentId)?.shared);
+    const title = span('grow', el('strong', 'clip', r.name), span('muted clip', r.description || r.key || r.source),
+        span('muted versions', notes.join('　')));
+    if (columns.length && shared.length)
+        title.append(span('muted shared', shared.map(c => agentName(c.agentId) + ' ' + version(c.version) + ' ' + c.label).join('　')));
+    for (const k of pending)
+        if (columns.length && agents.get(k)?.shared) title.append(span('blue shared', agentName(k) + ' 待新增'));
+    title.title = r.name;
+    const cells = [title];
+    if (r.managed) cells.push(span('ver', version(r.version)));
+    for (const a of columns) {
+        const matches = copies.filter(c => c.agentId === a.id);
+        const cell = span('agentcol');
+        for (const c of matches)
+            cell.append(span(c.attention ? 'attention' : '', version(c.version)), span('muted', c.label));
+        if (pending.includes(a.id)) cell.append(span('blue', '待新增'));
+        if (!cell.childNodes.length) cell.append('—');
+        cells.push(cell);
+    }
+    let flag = r.managed ? '已入库' : '待纳管';
+    if (r.hold) flag = holdName(r);
+    else if (id && r.managed && copies.length) flag = copies.some(c => c.attention) ? '需核对' : '有副本';
+    else if (page !== 'agents' && attention(r)) flag = '需核对';
+    else if (pending.length) flag = '待新增';
+    cells.push(span('flag', span('badge' + (attention(r) ? ' amber' : ''), flag), ' ›'));
+    return cells;
+}
+
+function closePanel() {
+    selected = '';
+    panel();
+    const row = $('.selected');
+    row?.classList.remove('selected');
+    row?.focus();
+}
+
+function panel(r) {
+    const pane = $('#panel');
+    pane.hidden = !r;
+    pane.replaceChildren();
+    $('#page').inert = !!r && narrow.matches;
+    if (!r) return;
+    const close = button('link', closePanel, '关闭　×');
+    close.id = 'close';
+    const body = div('panelbody', el('h2', '', r.name), el('p', 'muted', r.description));
+    pane.append(div('bar between panelbar', r.managed ? '技能详情' : '核对本机副本', close), body);
+    if (r.managed) body.append(div('subtitle', '中央版本　', el('strong', '', version(r.version))),
+        div('path', r.key), div('path', r.source));
+    if (r.warning) body.append(div('warning', r.warning));
+    if (r.differences.length) {
+        body.append(el('details', 'diff', el('summary', '', '查看文件差异'),
+            ...r.differences.map(d => div('path', d))));
+    }
+    if (!r.managed && !r.hold) {
+        body.append(el('h3', '', '选择收集来源'),
+            div('warning', '进入官方目标页后打开「收集」。清单可能默认全选，请先取消全选，再只选下方核对过的技能。同名内容可能被覆盖。'));
+    } else {
+        body.append(el('h3', '', '各端副本'));
+    }
+    for (const c of r.copies) {
+        const a = agents.get(c.agentId);
+        const same = c.group && r.copies.filter(other => other !== c && other.group === c.group);
+        const entry = div('entry', div('bar between', el('strong', '', agentName(c.agentId)),
+            span('badge' + (c.attention ? ' amber' : ''), c.label)),
+            div('subtitle', version(c.version) + '　·　' + c.files + ' 个文件' + (a?.shared ? '　·　共享目录' : '')),
+            div('path', c.path), div('muted', c.detail));
+        if (same.length) entry.append(div('blue', '同一目录　' + same.map(o => agentName(o.agentId)).join('、')));
+        if (a?.target) {
+            const collect = !r.managed && !r.hold && a.enabled;
+            entry.append(div('bar', span('muted', a.target + (a.enabled ? '' : '（已禁用）')),
+                action(collect ? '去此目标收集 →' : '目标详情 →', 'target', a.id, 'link')));
+        } else entry.append(span('muted', '仅本机发现，未配置官方目标'));
+        body.append(entry);
+    }
+    if (!r.copies.length) body.append(div('muted', '未发现本机副本'));
+    for (const id of r.pending) {
+        const line = div('entry bar', el('strong', '', agentName(id)), span('badge', '待新增'));
+        if (agents.get(id)?.target) line.append(action('目标详情 →', 'target', id, 'link'));
+        body.append(line);
+    }
+    const actions = div('bar actions');
+    if (r.managed) {
+        actions.append(span('muted', '同步会核对整批变更，已有独立副本不一定被接管。请在官方页面确认。'),
+            action('核对整批同步', 'sync'), action('官方技能详情', 'skill', r.id, 'btn primary'));
+    } else {
+        actions.append(span('muted', '独立维护与忽略只记录本次发现，不更改文件或官方同步范围。'));
+        if (r.hold) actions.append(span('badge', holdName(r)), action('恢复待处理', 'restore', r.id));
+        else actions.append(action('忽略', 'ignore', r.id), action('独立维护', 'independent', r.id));
+    }
+    pane.append(actions);
+    if (narrow.matches) close.focus({ preventScroll: true });
+}
+
+const narrow = matchMedia('(max-width: 1040px)');
+narrow.addEventListener('change', () => { $('#page').inert = !!selected && narrow.matches; });
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && selected && !e.isComposing) closePanel();
+});
+for (const b of document.querySelectorAll('[data-page]'))
+    b.addEventListener('click', () => navigate(b.dataset.page));
+for (const b of document.querySelectorAll('[data-action]'))
+    b.addEventListener('click', () => post(b.dataset.action));
+window.addEventListener('error', () => status('页面无法显示，请刷新或查看只读诊断。'));
+navState();
