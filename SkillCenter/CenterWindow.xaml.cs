@@ -38,7 +38,8 @@ public partial class CenterWindow : Window
         if (inventory == null)
         {
             inventory = new MainWindow(InventoryScanner.Defaults(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), data);
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), data,
+                token => server?.ReadSyncAsync(token) ?? Task.FromException<SyncSnapshot>(new IOException()));
             inventory.Closed += (_, _) => inventory = null;
             inventory.Show();
         }
@@ -50,9 +51,9 @@ public partial class CenterWindow : Window
     }
 
     void Help_Click(object sender, RoutedEventArgs args) =>
-        MessageBox.Show(this, "查看本机已装技能\n点右上角「本机盘点与跨端对比」，按技能名搜索。这里不会修改技能。\n\n"+
+        MessageBox.Show(this, "查看本机已装技能\n点「本机盘点与跨端对比」搜索名称。「同步影响」列出各端普通同步的预期结果，点「对比文件」可查看脚本差异。这里不会修改技能，也不会阻止官方操作。\n\n"+
         "把技能加入 Skillshare\n在「目标」中选一个客户端，再选择要收集的技能。技能库只显示已托管项。收集时可能默认全选，请先取消全选，再逐项核对，避免覆盖同名版本。\n\n"+
-        "更新和分发\n在「Skill → 更新」检查上游，在「同步」逐端预览。收集、安装、更新或同步会写入真实文件，请先核对范围。操作完成前请勿关闭窗口。\n\n"+
+        "更新和分发\n来源更新时，链接到来源的入口会直接跟着变。先核对本地差异和备份，再决定是否更新或同步。收集、安装、更新或同步会写入真实文件，请先核对范围。操作完成前请勿关闭窗口。\n\n"+
         "外观与升级\n在「设置 → 外观」更换主题。退出本窗口后，可从原安装渠道独立升级 Skillshare。",
         "使用说明", MessageBoxButton.OK, MessageBoxImage.Information);
 
@@ -79,6 +80,7 @@ public partial class CenterWindow : Window
         // A renderer failure must not interrupt a server-side write. Retry just the view.
         if (source.IsRunning && browser != null) { confirmClose = true; DropView(); }
         else if (!source.IsRunning) Disconnect();
+        inventory?.InvalidateSync();
         Heading.Text = "未连接到 Skillshare";
         Message.Text = reason + "\n仍可使用右上角的本机盘点与跨端对比。";
         Notice.Visibility = Retry.Visibility = Visibility.Visible;
@@ -150,7 +152,11 @@ public partial class CenterWindow : Window
             core.AddWebResourceRequestedFilter(active.Origin.AbsoluteUri + "*",
                 CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, e) => {
-                if (e.Request.Method is not ("GET" or "HEAD" or "OPTIONS")) confirmClose = true;
+                if (e.Request.Method is not ("GET" or "HEAD" or "OPTIONS"))
+                {
+                    confirmClose = true;
+                    inventory?.InvalidateSync();
+                }
             };
             core.NewWindowRequested += (_, e) => {
                 e.Handled = true;

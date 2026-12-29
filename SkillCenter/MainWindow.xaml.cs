@@ -18,10 +18,22 @@ internal sealed record Listing(Skill Item,List<Skill> Family,string State)
         "内容一致" or "共享实体"=>"#00786E",_=>"#617485"};
 }
 
+internal sealed record ImpactRow(Skill Item,SyncAdvice Advice,bool Current)
+{
+    public string Heading=>Item.Root.Agent+(Item.Version.Length==0?"":"  ·  "+Item.Version)+(Current?"  ·  当前":"");
+    public Visibility CompareVisibility=>Current?Visibility.Collapsed:Visibility.Visible;
+    public string Tint=>Advice.Attention?"#FFF0D7":"#E7F1F6";
+    public string Ink=>Advice.Attention?"#88480F":"#315D77";
+}
+
 public partial class MainWindow:Window
 {
     readonly List<Root> roots;
     readonly Ledger ledger;
+    readonly Func<CancellationToken,Task<SyncSnapshot>>? readSync;
+    SyncSnapshot? sync;
+    int syncRevision;
+    bool readingSync;
     readonly CancellationTokenSource closed=new();
     Inventory inventory=new([],[]);
     List<Listing> all=[];
@@ -40,10 +52,11 @@ public partial class MainWindow:Window
     }
     DateTime scanned;
     internal Task Ready {get;private set;}=Task.CompletedTask;
-    internal MainWindow(List<Root> roots,string data)
+    internal MainWindow(List<Root> roots,string data,Func<CancellationToken,Task<SyncSnapshot>>? readSync=null)
     {
         InitializeComponent();
         this.roots=roots;
+        this.readSync=readSync;
         ledger=new(data);
         ledger.Load();
         Configure(PairTable,false);
@@ -81,6 +94,10 @@ public partial class MainWindow:Window
         Empty.Text="正在读取文件并计算摘要…";
         Status.Text="正在只读盘点";
         Refresh.IsEnabled=AddRoot.IsEnabled=Agents.IsEnabled=Results.IsEnabled=false;
+        sync=null;
+        int request=++syncRevision;
+        readingSync=true;
+        var reading=ReadSnapshot();
         try{
             inventory=await Task.Run(()=>InventoryScanner.Scan(roots,closed.Token));
             all=inventory.Items.OrderBy(x=>x.Name,Review.Names).ThenBy(x=>x.Root.Agent).Select(s=>{
@@ -110,6 +127,26 @@ public partial class MainWindow:Window
             Refresh.IsEnabled=AddRoot.IsEnabled=Agents.IsEnabled=Results.IsEnabled=true;
         }
         ApplyFilter(path);
+        var result=await reading;
+        if(request!=syncRevision || closed.IsCancellationRequested)return;
+        readingSync=false;
+        sync=result;
+        if(Selected is {} row)ShowImpact(row);
+    }
+
+    async Task<SyncSnapshot?> ReadSnapshot()
+    {
+        if(readSync==null)return null;
+        try{return await readSync(closed.Token);}
+        catch(Exception){return null;} // An unavailable or incompatible service must not block local comparison.
+    }
+
+    internal void InvalidateSync()
+    {
+        syncRevision++;
+        readingSync=false;
+        sync=null;
+        if(!updating && Selected is {} row)ShowImpact(row);
     }
 
     void AgentChanged(object sender,SelectionChangedEventArgs args)=>ApplyFilter();
@@ -148,6 +185,7 @@ public partial class MainWindow:Window
         TitleText.Text=row.Title;
         TitleText.ToolTip=row.Title;
         Intro.Text=s.Description.Length==0?"无说明":s.Description;
+        ShowImpact(row);
         Location.Text=$"{s.Root.Owner}    ·    {(s.Source.Length==0?"来源未确认":"来源线索 "+s.Source)}\n入口  {s.Path}"+
             (s.Linked || s.Physical!=s.Path?$"\n指向  {s.Physical}":"")+
             (s.Issues.Count>0?"\n"+string.Join("\n",s.Issues):"");
@@ -164,6 +202,48 @@ public partial class MainWindow:Window
         Level.SelectedIndex=0;
         DisplayEvidence();
     }
+    void ShowImpact(Listing row)
+    {
+        var family=row.Family;
+        int folders=family.Select(s=>s.Physical).Distinct(StringComparer.Ordinal).Count();
+        string scope=$"{family.Count} 个关联入口，{folders} 个实际目录";
+        SyncSummary.Text=sync==null?scope+(readingSync?"   ·   正在核对同步状态":"   ·   同步状态未核实"):
+            $"{scope}   ·   Skillshare 已配置 {sync.TargetCount} 个目标，来源库 {sync.SourceCount} 项";
+        var hints=new List<string>();
+        if(sync==null && !readingSync)hints.Add("请检查官方服务并重新扫描。仍可查看本机文件差异。");
+        var pending=sync?.Pending(row.Item)??[];
+        PendingTargets.Visibility=pending.Length>0?Visibility.Visible:Visibility.Collapsed;
+        PendingTargets.Text=pending.Length==0?"":$"官方预览还列出同名目录 {row.Item.Folder} ，可能新增或恢复到 {string.Join("、",pending)}。请核对是否同源。";
+        if(inventory.Incomplete || row.State=="读取不全")hints.Add("盘点不完整，请先查看扫描记录。");
+        else if(family.Count>1)hints.Add(row.State switch{
+            "共享实体"=>"这些入口共用同一目录，改一处会影响其他入口。",
+            "内容一致"=>"当前文件相同，但各份副本可能独立变化。请先确定由谁维护。",
+            "同文异包"=>"技能说明相同，附带文件不同。请对比脚本和资源，保留各端需要的文件。",
+            _=>"技能正文存在差异。先对比内容并确认来源，再决定是否统一。"});
+        if(family.Any(s=>s.Root.Owner!="未认领" || s.Source.Length>0 ||
+            s.Files.Any(f=>f.Relative==".ego-managed-skill")))
+            hints.Add("发现外部维护线索，先核实原安装渠道，避免重复更新。");
+        if(folders<family.Count && folders>1)hints.Add("部分入口共用同一目录，改动会相互影响。");
+        if(sync?.SourceCount==0)hints.Add("来源库为空。如需管理本地副本，请先在官方「目标」页核对收集范围。");
+        if(hints.Count==0)hints.Add("按当前入口和官方同步预览核对。目录存在不代表客户端已加载。");
+        SyncGuidance.Text=string.Join(" ",hints);
+        ImpactRows.ItemsSource=family.OrderByDescending(s=>s==row.Item).Select(s=>
+            new ImpactRow(s,s.Issues.Count>0
+                ?new("需核实","这个入口读取不完整，请先检查文件。",true)
+                :sync?.Explain(s)??(readingSync?new("正在核对","正在读取官方同步预览。",false):
+                new("未核实","暂时无法判断普通同步的结果。",true)),s==row.Item)).ToList();
+        ImpactScroll.ScrollToTop();
+    }
+
+    void CompareEntry_Click(object sender,RoutedEventArgs args)
+    {
+        if(sender is not Button {DataContext:ImpactRow target})return;
+        var peer=Peers.Items.Cast<Listing>().FirstOrDefault(p=>p.Item==target.Item);
+        if(peer==null)return;
+        Peers.SelectedItem=peer;
+        CompareTab.IsSelected=true;
+    }
+
     void PairChanged(object sender,SelectionChangedEventArgs e)=>ShowPair();
     void ShowPair()
     {
@@ -274,7 +354,7 @@ public partial class MainWindow:Window
 
     void TabChanged(object sender,SelectionChangedEventArgs args)
     {
-        if(args.Source==Views && Views.SelectedIndex==3 && proposed!=null)
+        if(args.Source==Views && PreviewTab.IsSelected && proposed!=null)
             InvalidatePlan("返回预演页后，请重新核对当前目录。");
     }
     void ClearPreview()

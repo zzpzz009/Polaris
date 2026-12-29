@@ -43,6 +43,7 @@ internal static class Program
             ScanTests.Run(New("scan"));
             LedgerTests.Run(New("ledger"));
             ProbeTests.Run(New("probe"));
+            SyncSnapshotTests.Run();
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             var outcome=1;
             app.Startup+=async (_,_)=>{
@@ -100,7 +101,18 @@ internal static class Program
         var next=Package(Path.Combine(temp,"next"),null,"version two");
         var prior=Package(Path.Combine(temp,"prior"),"共享.cmd");
         var data=Path.Combine(temp,"local-data");
-        MainWindow win=new(roots,data){WindowStartupLocation=WindowStartupLocation.Manual,Left=-16000,Top=-16000,
+        var sync=SyncSnapshot.Parse(
+            JsonSerializer.Serialize(new{isProjectMode=false,source=Path.Combine(temp,"central"),skillCount=1,targetCount=2}),
+            JsonSerializer.Serialize(new{sourceSkillCount=1,targets=roots.Take(2).Select((r,i)=>
+                new{name="target"+i,path=r.Directory,mode="merge",skillsEnabled=true})}),
+            """
+            {"diffs":[
+                {"target":"target0","items":[{"kind":"skill","skill":"build-demo","action":"skip","reason":"local copy (sync --force to replace)"}]},
+                {"target":"target1","items":[{"kind":"skill","skill":"build-demo","action":"prune","reason":"orphan copy"}]}
+            ],"folder_conflicts":[]}
+            """);
+        Func<Task<SyncSnapshot>> read=()=>Task.FromResult(sync);
+        MainWindow win=new(roots,data,_=>read()){WindowStartupLocation=WindowStartupLocation.Manual,Left=-16000,Top=-16000,
             ShowActivated=false,ShowInTaskbar=false};
         win.Show();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -117,10 +129,49 @@ internal static class Program
         var current=((Listing)win.Results.SelectedItem).Item;
         Check(win.Files.Items.Count==2 && win.PairTable.Items.Count==3,"entire tree and both unique scripts");
         Check(win.Evidence.Text.Contains("未验证") && !win.Evidence.Text.Contains("已核实实际调用"),"no invented client success");
-        win.Views.SelectedIndex=1;
+        Check(win.ImpactTab.IsSelected && win.SyncSummary.Text.Contains("已配置 2 个目标") &&
+            win.SyncGuidance.Text.Contains("附带文件不同"),"sync impact is the landing view");
+        var impact=win.ImpactRows.Items.Cast<ImpactRow>().ToList();
+        Check(impact.Count==5 && impact[0].Current && impact[0].Advice.Label=="保留本地副本" &&
+            impact.Count(r=>r.Advice.Label=="未列为目标")==3,"filtered inventory still explains all five entries");
+        var risk=impact.Single(r=>r.Advice.Label=="可能移除");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        win.UpdateLayout();
+        var container=win.ImpactRows.ItemContainerGenerator.ContainerFromItem(risk);
+        static System.Windows.Controls.Button? FindCompare(DependencyObject parent){
+            if(parent is System.Windows.Controls.Button b)return b;
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++)
+                if(FindCompare(VisualTreeHelper.GetChild(parent,i)) is {} result)return result;
+            return null;
+        }
+        var compare=FindCompare(container)!;
+        compare.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Check(win.CompareTab.IsSelected && win.Peers.SelectedItem is Listing peer && peer.Item==risk.Item &&
+            win.PairTable.Items.Count==3,"impact button opens the exact matching peer");
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Capture("compare");
-        win.Views.SelectedIndex=3;
+        win.InvalidateSync();
+        Check(win.ImpactRows.Items.Cast<ImpactRow>().All(r=>r.Advice.Label=="未核实"),
+            "official write or disconnect clears previous advice");
+        read=()=>Task.FromException<SyncSnapshot>(new InvalidDataException());
+        await win.Reload();
+        Check(win.SyncSummary.Text.Contains("同步状态未核实") && win.Files.Items.Count==2 &&
+            win.PairTable.Items.Count==3,"local comparison survives incompatible API");
+        var pending=new TaskCompletionSource<SyncSnapshot>();
+        read=()=>pending.Task;
+        var reload=win.Reload();
+        for(int i=0;i<100 && !win.Results.IsEnabled;i++)await Task.Delay(20);
+        Check(win.Results.IsEnabled && win.PairTable.Items.Count==3 && win.SyncSummary.Text.Contains("正在核对"),
+            "slow official API does not block local comparison");
+        win.InvalidateSync();
+        pending.SetResult(sync);
+        await reload;
+        Check(win.SyncSummary.Text.Contains("同步状态未核实"),"write invalidates an in-flight snapshot");
+        read=()=>Task.FromResult(sync);
+        await win.Reload();
+        Check(win.ImpactRows.Items.Cast<ImpactRow>().Any(r=>r.Advice.Label=="可能移除"),
+            "rescan restores official advice");
+        win.PreviewTab.IsSelected=true;
         await win.CompareAsync(next,null);
         var changes=win.PreviewTable.Items.Cast<Change>().ToList();
         Check(changes.Any(c=>c.Action=="保留待核" && c.File=="共享.cmd") &&
