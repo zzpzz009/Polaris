@@ -6,6 +6,9 @@ namespace SkillCenter;
 internal sealed record SkillOwner(string Kind, string Label, string Package, string Version,
     string State, string[] Servers, string[] Dependencies, string Origin = "")
 {
+    public string Family { get; init; } = "";
+    public string[] OptionalServers { get; init; } = [];
+
     internal static readonly SkillOwner Central = new("central", "中央管理", "", "", "", [], []);
     internal static readonly SkillOwner Upstream = new("upstream", "上游维护", "", "", "", [], []);
     internal static readonly SkillOwner Local = new("local", "待纳管", "", "", "", [], []);
@@ -100,7 +103,7 @@ internal sealed class ProviderCatalog
         bool same = string.Equals(copy.Physical, owner.Path, StringComparison.OrdinalIgnoreCase);
         list.Add(new(agent.Id, copy.Path, copy.Version, same ? "共用目录" : "同名副本",
             same ? "指向提供方目录，跟随原包维护。" : "仅供比对，无法确认是否跟随原包更新。",
-            !same, copy.Files.Count, copy.Physical));
+            !same, copy.Files.Count, copy.Physical, Servers: same ? owner.Servers : []));
     }
 
     CatalogAgent Client(string name)
@@ -143,7 +146,7 @@ internal sealed class ProviderCatalog
                 var version = part.PackageVersion.Length > 0 ? " · 包版本 " + part.PackageVersion : "";
                 entries.Add(new(client.Id, part.Path, part.Version, part.State,
                     label + version + (builtin ? "，随客户端维护。" : "，请在原插件中维护。"),
-                    false, -1, part.Path));
+                    false, -1, part.Path, Servers: part.Servers));
                 if (links.TryGetValue(part.Path, out var copies)) entries.AddRange(copies);
             }
             string id = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(group.Key)));

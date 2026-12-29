@@ -324,24 +324,45 @@ public static class InventoryScanner
         }
         directories.Sort(StringComparer.Ordinal);
         files.Sort((a, b) => StringComparer.Ordinal.Compare(a.Relative, b.Relative));
-        var (name, description, version) = Fields(header!, issues);
+        var (name, description, version, author, compatibility) = ManifestFields(header!, issues);
         if (string.IsNullOrWhiteSpace(name) && issues.Count==0)
             issues.Add("未能核实技能名称，不能按目录名推断身份");
         var source = LockHint(new DirectoryInfo(physical), issues);
         return new(root, Path.GetFileName(path), name, description, version, path, physical, linked,
-            files, issues, source) { Directories = directories, Dependencies = McpDependencies.Read(header!, agentMetadata) };
+            files, issues, source)
+        {
+            Directories = directories,
+            Dependencies = McpDependencies.Read(header!, agentMetadata),
+            Family = Family(name, author),
+            OptionalServers = McpDependencies.Optional(compatibility)
+        };
+    }
+
+    static string Family(string name, string author)
+    {
+        const string suffix = "-agent-skills";
+        if (author.Length > 128 || name.Length > 128 || !author.EndsWith(suffix, StringComparison.Ordinal) ||
+            !Regex.IsMatch(name, @"\A[a-z0-9]+(?:-[a-z0-9]+)*\z")) return "";
+        var stem = author[..^suffix.Length];
+        return stem.Length > 0 && name.StartsWith(stem + "-", StringComparison.Ordinal) ? author : "";
     }
 
     // Only consume scalar events. Never construct objects or expand aliases from a skill.
     internal static (string, string, string) Fields(string header, List<string> issues)
     {
+        var (name, description, version, _, _) = ManifestFields(header, issues);
+        return (name, description, version);
+    }
+
+    static (string, string, string, string, string) ManifestFields(string header, List<string> issues)
+    {
         var lines = header.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r','\n').Split('\n');
-        if (lines[0].TrimEnd() != "---") return ("", "", "");
+        if (lines[0].TrimEnd() != "---") return ("", "", "", "", "");
         int end = Array.FindIndex(lines, 1, line => line.TrimEnd() == "---");
         if (end < 0)
         {
             issues.Add("前置元数据未闭合或超出读取上限，字段未采信");
-            return ("", "", "");
+            return ("", "", "", "", "");
         }
         try
         {
@@ -362,19 +383,20 @@ public static class InventoryScanner
         catch (Exception ex) when (ex is YamlException or ArgumentException or FormatException or OverflowException)
         {
             issues.Add($"无法核实 YAML 字段 · {ex.Message}");
-            return ("", "", "");
+            return ("", "", "", "", "");
         }
 
-        (string, string, string) Parse()
+        (string, string, string, string, string) Parse()
         {
             var parser = new Parser(new StringReader(string.Join('\n', lines[1..end]) + "\n"));
             parser.Consume<StreamStart>();
             parser.Consume<DocumentStart>();
             string name = "", description = "", version = "", nestedVersion = "";
+            string author = "", compatibility = "";
             ReadMapping(0);
             parser.Consume<DocumentEnd>();
             parser.Consume<StreamEnd>();
-            return (name, description, version == "" ? nestedVersion : version);
+            return (name, description, version == "" ? nestedVersion : version, author, compatibility);
 
             string Text(bool identity = false)
             {
@@ -413,6 +435,8 @@ public static class InventoryScanner
                     if (key == "<<" || !seen.Add(key))
                         throw new YamlException("不支持合并或重复字段");
                     if (metadata && key == "version") nestedVersion = Text();
+                    else if (metadata && key == "author" && parser.Accept<Scalar>(out _)) author = Text();
+                    else if (depth == 0 && key == "compatibility" && parser.Accept<Scalar>(out _)) compatibility = Text();
                     else if (depth == 0 && key == "version") version = Text();
                     else if (depth == 0 && key == "name")
                     {
