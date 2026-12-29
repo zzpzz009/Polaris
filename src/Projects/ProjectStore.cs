@@ -17,6 +17,7 @@ internal record ProjectChange(long Time,string Kind,string Title,string Body){
 }
 internal record ProjectIssue(string Id,string Title,string Body,string Evidence,long Time){
     public IssueComparison? Comparison {get;init;}
+    public Resolution? Resolution {get;init;}
     // Optional illustrations never change the identity of the underlying finding.
     public JsonElement? Visual {get;init;}
     public JsonElement? VisualOptions {get;init;}
@@ -51,9 +52,13 @@ internal record ProjectReview(string Id,long Time,string Title,string State,stri
 internal record ProjectFeedback(long Trial,string Project,string Subject,string Title,string Choice,string Note,long Time);
 internal record ProjectSnapshot(ProjectFeed Feed,ProjectFeedback[] History,string Fingerprint){
     internal string? Visuals {get;init;}
+    internal ProjectDecision[] Decisions {get;init;}=[];
+    internal string? DecisionStamp {get;init;}="";
+    internal bool Waiting(ProjectItem p,Resolution r)=>Decisions.LastOrDefault(x=>x.Trial==Feed.Start &&
+        x.Project==p.Id && x.CaseId==r.CaseId && x.Revision==r.Revision) is {} last && last.Id!=r.LastId;
 }
 
-internal sealed class ProjectStore(string home)
+internal sealed partial class ProjectStore(string home)
 {
     internal static readonly string[] Choices=["判断正确","已知，无需提醒","判断错误","遗漏重要事项","需要进一步调查"];
     static readonly JsonSerializerOptions Options=new(){
@@ -61,8 +66,9 @@ internal sealed class ProjectStore(string home)
         RespectRequiredConstructorParameters=true,MaxDepth=12};
     internal string Source=>Path.Combine(home,"project-source.txt");
     internal string Feedback=>Path.Combine(home,"project-feedback.json");
-    static byte[] Read(string file,int max=6*1024*1024){
+    byte[] Read(string file,int max=6*1024*1024){
         using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+        if(file==Decisions)CheckFile(stream);
         if(stream.Length>max)throw new InvalidDataException();
         var bytes=new byte[stream.Length];
         stream.ReadExactly(bytes);
@@ -81,7 +87,9 @@ internal sealed class ProjectStore(string home)
                 !Unique(p.Issues,i=>i.Id) || !Unique(p.Reviews,r=>r.Id) ||
                 p.Changes.Any(x=>x==null||!Stamp(x.Time)) || p.Highlights?.Any(x=>x==null||!Stamp(x.Time))==true ||
                 p.Records.Any(x=>x==null) ||
-                p.Issues.Any(x=>!Stamp(x.Time)) || p.Reviews.Any(x=>!Stamp(x.Time)))
+                p.Issues.Any(x=>!Stamp(x.Time) || x.Resolution is {Valid:false}) ||
+                !Unique(p.Issues.Where(x=>x.Resolution!=null).ToArray(),i=>i.Resolution!.CaseId) ||
+                p.Reviews.Any(x=>!Stamp(x.Time)))
                 throw new InvalidDataException();
         }
         return f;
@@ -98,8 +106,8 @@ internal sealed class ProjectStore(string home)
         if(feedback.Any(x=>x==null || !Choices.Contains(x.Choice) || x.Time<=0 || x.Time>=253402214400))
             throw new InvalidDataException();
         string basePath=Path.GetFullPath(path);
-        return new(Decode(source),feedback,Convert.ToHexString(SHA256.HashData(source))+Convert.ToHexString(SHA256.HashData(log))+basePath){
-            Visuals=Path.Combine(Path.GetDirectoryName(basePath)!,"visuals")};
+        return WithDecisions(new(Decode(source),feedback,Convert.ToHexString(SHA256.HashData(source))+Convert.ToHexString(SHA256.HashData(log))+basePath){
+            Visuals=Path.Combine(Path.GetDirectoryName(basePath)!,"visuals")});
     }
     // A user judgment is attached to one observation. Never update the source or a project file.
     internal void Save(ProjectSnapshot snapshot,ProjectFeedback entry){
@@ -109,14 +117,18 @@ internal sealed class ProjectStore(string home)
         using var guard=new FileStream(Feedback+".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);
         if(Load()?.Fingerprint!=snapshot.Fingerprint)throw new InvalidOperationException("数据已刷新");
         byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(snapshot.History.Append(entry),Options);
+        AtomicWrite(Feedback,bytes);
+    }
+    void AtomicWrite(string path,byte[] bytes){
         if(bytes.Length>6*1024*1024)throw new IOException();
-        var temp=Feedback+"."+Guid.NewGuid().ToString("N")+".tmp";
+        var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
             using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                 file.Write(bytes);
                 file.Flush(true);
             }
-            File.Move(temp,Feedback,true);
+            if(path==Decisions)Regular(path);
+            File.Move(temp,path,true);
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
 }

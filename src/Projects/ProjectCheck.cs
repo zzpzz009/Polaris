@@ -9,6 +9,8 @@ internal sealed partial class Shell
 {
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="PostMessageW")]
     static extern bool PostCloseTest(IntPtr handle,uint msg,IntPtr wp,IntPtr lp);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",EntryPoint="CreateHardLinkW",CharSet=System.Runtime.InteropServices.CharSet.Unicode,ExactSpelling=true)]
+    static extern bool CreateTestLink(string name,string existing,IntPtr attributes);
     internal static int CheckProjects(bool live){
         string dir=Path.Combine(AppContext.BaseDirectory,"checks",live?"project-live":"project-test");
         Directory.CreateDirectory(dir);
@@ -132,7 +134,8 @@ internal sealed partial class Shell
             Refresh();
             var data=store.Load()!;
             var list=data.Feed.Projects;
-            Assert(list.Length>0 && shell.projectCount==list.Sum(p=>p.Issues.Length),"source / badge");
+            Assert(list.Length>0 && shell.projectCount==list.Sum(p=>live?p.Issues.Count(i=>
+                i.Resolution==null || i.Resolution.State is "ask" or "blocked" or "stale"):p.Issues.Length),"source / badge");
             var item=list.Last();
             foreach(int width in new[]{1320,910}){
                 shell.ClientSize=new(shell.S(width),shell.S(736));
@@ -188,12 +191,15 @@ internal sealed partial class Shell
                 }
                 view.Navigate(item.Id,2);Wait(()=>true);
                 if(item.Issues.Length>0){
-                    var issue=item.Issues[0];
+                    var issue=live?item.Issues.OrderByDescending(i=>i.Resolution==null || i.Resolution.NeedsInput).First():item.Issues[0];
                     bool Visible(string value)=>Find<C.TextBlock>(view).Any(x=>x.IsVisible && x.Text==value);
-                    if(issue.Comparison is {} c)
+                    if(issue.Resolution is {} r)
+                        Assert(Visible(r.Question) && Visible(r.Status),"readable resolution "+width);
+                    else if(issue.Comparison is {} c)
                         Assert(new[]{c.Heading,c.LeftLabel,c.Left,c.RightLabel,c.Right,c.Meaning,c.Action}.All(Visible) &&
                             !Visible(c.Detail),"readable comparison "+width);
-                    Assert(!Find<C.TextBox>(view).Any(t=>t.IsVisible),"collapsed by default "+width);
+                    Assert(!Find<C.TextBox>(view).Any(t=>t.IsVisible && (!live || t.IsReadOnly ||
+                        W.Automation.AutomationProperties.GetName(t)!="自定义答案")),"collapsed by default "+width);
                     var illustrated=item.Issues.Where(i=>i.HasPictures).ToArray();
                     log.WriteLine($"illustrated cards {illustrated.Length} at {width}");
                     foreach(var example in illustrated){
@@ -256,13 +262,19 @@ internal sealed partial class Shell
                     e.IsExpanded=true;Wait(()=>true);
                     Assert(Find<C.TextBox>(e).Any(x=>x.IsVisible && x.IsReadOnly && x.Text==issue.Evidence),"evidence "+width);
                     Click(ActionButtonByText("收起依据"));
-                    Click(ActionButtonByText("处理提醒"));
-                    Assert(Visible("保留待确认") && Visible("移出待确认") && Visible("还需核实") && Visible("补充遗漏") &&
-                        Visible("提醒有误") && Visible("已知，不再提醒") && Visible("已核对，提醒准确"),"choices "+width);
+                    if(issue.Resolution==null){
+                        Click(ActionButtonByText("处理提醒"));
+                        Assert(Visible("保留待确认") && Visible("移出待确认") && Visible("还需核实") && Visible("补充遗漏") &&
+                            Visible("提醒有误") && Visible("已知，不再提醒") && Visible("已核对，提醒准确"),"choices "+width);
+                    }else{
+                        Assert(!Find<C.Button>(Find<C.Border>(view).First(x=>x.Tag is ProjectIssue t && t.Id==issue.Id))
+                            .Any(b=>b.Content is C.TextBlock t && t.Text is "处理提醒" or "修改反馈"),"resolution replaces feedback "+width);
+                    }
                     Capture("feedback-"+width);
                     if(live && item.Issues.Length>1){
                         view.Navigate(item.Id,2,item.Issues[1].Id);Wait(()=>true);
-                        if(item.Issues[1].Comparison is {} other)Assert(Visible(other.Detail) && Visible(other.Action),"next comparison");
+                        if(item.Issues[1].Resolution is {} next)Assert(Visible(next.Question) && Visible(next.Status),"next resolution");
+                        else if(item.Issues[1].Comparison is {} other)Assert(Visible(other.Detail) && Visible(other.Action),"next comparison");
                         Capture("next-"+width);
                     }
                     view.Navigate(item.Id,2);Wait(()=>true);
@@ -508,6 +520,196 @@ internal sealed partial class Shell
                 Assert(Has("已反馈") && Has(compare.Heading) && shell.projectCount==1,"broken image keeps text and feedback");
                 sample.Projects[1].Issues[0]=original with {Visual=null,VisualOptions=null};
                 Write(sample);Refresh();Assert(Has("已反馈") && !Has("对照图缺失"),"no image keeps earlier feedback");
+
+                var previousFeedback=File.ReadAllBytes(store.Feedback);
+                var ask=new Resolution(new('a',64),new('b',64),"decision","ask","按哪版清单核对？",
+                    ["按清单甲核对","按清单乙核对"],"","影响交付范围，确认后由智能体核对。","","","");
+                ProjectIssue Card(Resolution r)=>original with {Id="decision",Body="隐藏的技术原文",Resolution=r};
+                ProjectFeed Feed(Resolution r)=>sample with {Projects=[
+                    first with {Issues=[Card(ask)]},sample.Projects[1] with {Issues=[Card(r),sample.Projects[1].Issues[0]]}]};
+                void Display(Resolution r){
+                    Write(Feed(r));Refresh();
+                }
+                C.Border DecisionCard()=>Find<C.Border>(view).Single(b=>b.Tag is ProjectIssue {Resolution:not null});
+                C.TextBox Answer()=>Find<C.TextBox>(DecisionCard()).Single(t=>t.IsVisible && !t.IsReadOnly);
+                bool Offers(string label)=>Find<C.Button>(DecisionCard()).Any(b=>b.IsVisible && b.Content is C.TextBlock t && t.Text==label);
+                ProjectDecision[] Log()=>new ProjectStore(root).Load()!.Decisions;
+                Display(ask);view.Navigate("two",0);Wait(()=>true);
+                Click(Find<C.Button>(view).Single(b=>Find<C.TextBlock>(b).Any(x=>x.Text==ask.Question)));
+                Assert(Has(ask.Question) && Has("需你决定") && Has(ask.Detail) && !Has("隐藏的技术原文") &&
+                    !Offers("处理提醒") && !Offers("修改反馈") && shell.projectCount==2,"decision title and badge replace feedback");
+                Wait(()=>Find<C.Image>(DecisionCard()).Count(x=>x.IsVisible && x.Source!=null)==2);
+                Capture("decision");
+                var confirmAnswer=ActionButtonByText("确认并执行");
+                Answer().Text="   ";Click(confirmAnswer);
+                Assert(!confirmAnswer.IsEnabled && !File.Exists(store.Decisions),"blank decision rejected");
+                Click(ActionButtonByText("修改反馈"));
+                C.TextBox Legacy()=>Find<C.TextBox>(view).Single(t=>t.IsVisible && !t.IsReadOnly &&
+                    W.Automation.AutomationProperties.GetName(t)=="补充说明");
+                Legacy().Text="保留旧反馈草稿";
+                Answer().Text="保留原方案";
+                view.Navigate("one",2);Wait(()=>true);
+                Assert(Answer().Text=="","same case in another project isolated");
+                view.Navigate("two",2);Refresh();
+                Assert(Answer().Text=="保留原方案" && Legacy().Text=="保留旧反馈草稿","both drafts survive refresh");
+                var newer=ask with {Revision=new('c',64),State="stale"};
+                Write(Feed(newer));
+                Click(ActionButtonByText("确认并执行"));
+                log.WriteLine($"stale check file={File.Exists(store.Decisions)} draft={Answer().Text} footer={Find<C.TextBlock>(view).Last().Text}");
+                Assert(!File.Exists(store.Decisions) && Answer().Text=="保留原方案" && Has("请刷新后核对"),"changed evidence blocks old submit");
+                Refresh();Assert(Has("依据有变化") && Answer().Text=="","revised evidence needs fresh answer");
+                Display(ask);
+                Click(ActionButtonByText("B　"));
+                Assert(Answer().Text==ask.Options[1],"choice uses full answer");
+                confirmAnswer=ActionButtonByText("确认并执行");
+                using(var held=File.Open(store.Decisions+".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None)){
+                    Click(confirmAnswer);
+                    Assert(!File.Exists(store.Decisions) && Answer().Text==ask.Options[1] && Has("未能提交"),"exclusive decision lock and retry");
+                }
+                Click(confirmAnswer);
+                Assert(Has("已提交，等待接收"),"immediate decision confirmation");
+                Click(confirmAnswer);Refresh();
+                var request=Log().Single();
+                var json=JsonDocument.Parse(File.ReadAllBytes(store.Decisions)).RootElement[0];
+                Assert(json.EnumerateObject().Select(x=>x.Name).Order().SequenceEqual(new[]{
+                    "action","answer","caseId","id","project","revision","time","trial"}.Order()) &&
+                    request is {Action:"decide",Project:"two"} && request.Trial==sample.Start &&
+                    request.CaseId==ask.CaseId && request.Revision==ask.Revision && request.Answer==ask.Options[1] &&
+                    request.Id==Guid.ParseExact(request.Id,"N").ToString("N") && request.Time>=now,"decision schema and selected answer");
+                Assert(Has("已提交，等待接收") && !Offers("确认并执行") && !Offers("请智能体调查") &&
+                    shell.projectCount==1 && Legacy().Text=="保留旧反馈草稿" &&
+                    previousFeedback.SequenceEqual(File.ReadAllBytes(store.Feedback)),"pending request and legacy feedback independent");
+                view.Navigate("one",2);Wait(()=>true);
+                Assert(Offers("确认并执行") && !Has("已提交，等待接收"),"no cross project pending");
+                view.Navigate("two",2);Wait(()=>true);
+                var accepted=ask with {LastId=request.Id,Answer=request.Answer};
+                foreach(var (state,label) in new[]{("queued","排队中"),("investigating","自行调查中"),("verifying","复核中")}){
+                    Display(accepted with {State=state});
+                    Assert(Has(label) && !Offers("请智能体调查") && !Offers("确认并执行") && shell.projectCount==1,"running state "+state);
+                }
+                var resolved=accepted with {State="resolved",Result="已复核清单乙",History="曾选乙版"};
+                Display(resolved);
+                var history=Find<C.Expander>(DecisionCard()).Single(x=>Equals(x.Header,"查看历史"));
+                history.IsExpanded=true;Wait(()=>true);
+                Assert(Has("已解决") && Has(resolved.Result) && Has(request.Answer) && shell.projectCount==1 &&
+                    Find<C.TextBox>(history).Single().Text==resolved.History,"resolved result and history reloaded");
+                Capture("resolved");
+                Click(ActionButtonByText("重新打开"));
+                Assert(Log().Length==2 && Log()[1] is {Action:"withdraw",Answer:""},"reopen resolved decision");
+                Display(ask with {LastId=Log().Last().Id,Kind="investigation",Options=[]});
+                Click(ActionButtonByText("请智能体调查"));
+                Assert(Log().Length==3 && Log()[2] is {Action:"investigate",Answer:""},"investigate without typing");
+                Display(ask with {LastId=Log().Last().Id,State="blocked",Result="缺少核查记录"});
+                Assert(Has("待补证") && shell.projectCount==2,"blocked needs input");
+                Click(ActionButtonByText("重试调查"));
+                Assert(Log().Length==4 && Log().Last().Action=="investigate","retry investigation");
+                var retriedAsk=ask with {LastId=Log().Last().Id};
+                Display(retriedAsk);
+                Answer().Text="按双方另行签认的版本";
+                Click(ActionButtonByText("确认并执行"));
+                Assert(Log().Length==5 && Log().Last().Answer=="按双方另行签认的版本","custom answer");
+                var active=Feed(ask with {LastId=Log().Last().Id});
+                foreach(var invalidFeed in new[]{active with {Stopped=true},active with {End=now-1},active with {Generated=now-3600},
+                    active with {Projects=[first,active.Projects[1] with {Cut=now-3600}]}}){
+                    Write(invalidFeed);Refresh();
+                    Assert(!Offers("确认并执行") && !Offers("请智能体调查") && Log().Length==5,"stop or expiry prevents submission");
+                }
+                var safe=File.ReadAllBytes(store.Decisions);
+                Write(active);Refresh();
+                File.WriteAllText(store.Decisions,"[{}]");
+                Click(ActionButtonByText("请智能体调查"));Refresh();
+                Assert(!Offers("请智能体调查") && Has("无法核对本机决策记录") && File.ReadAllText(store.Decisions)=="[{}]" &&
+                    Legacy().Text=="保留旧反馈草稿","damaged queue kept intact");
+                File.WriteAllBytes(store.Decisions,safe);
+                Refresh();
+                Assert(Answer().Text=="","successful decision clears its draft");
+                Answer().Text="先调查，再决定";
+                Assert(Has("调查不会附带草稿"),"investigation draft notice");
+                Click(ActionButtonByText("请智能体调查"));
+                Assert(Log().Length==6 && Log().Last() is {Action:"investigate",Answer:""},"investigation excludes draft");
+                Display(ask with {LastId=Log().Last().Id,State="blocked",Result="还需要资料"});
+                Assert(Answer().Text=="先调查，再决定","investigation preserves draft");
+                Assert(Has("调查不会附带草稿"),"retry draft notice");
+                Answer().Text="再调查一次，暂不确认";
+                Click(ActionButtonByText("重试调查"));
+                Assert(Log().Length==7 && Log().Last() is {Action:"investigate",Answer:""},"retry excludes draft");
+                Display(newer);
+                Assert(Answer().Text=="","retry draft stays with its revision");
+                Display(resolved with {LastId=Log().Last().Id});
+                Assert(Answer().Text=="再调查一次，暂不确认","retry restores same revision draft");
+                Click(ActionButtonByText("重新打开"));
+                Assert(Log().Length==8 && Log().Last() is {Action:"withdraw",Answer:""},"reopen excludes draft");
+                Display(ask with {LastId=Log().Last().Id});
+                Assert(Answer().Text=="再调查一次，暂不确认","reopen preserves draft");
+                Click(ActionButtonByText("确认并执行"));
+                Assert(Log().Length==9 && Log().Last() is {Action:"decide",Answer:"再调查一次，暂不确认"},"submit restored draft");
+                Display(resolved with {LastId=Log().Last().Id,Answer=Log().Last().Answer});
+                Assert(!Offers("确认并执行") && Offers("更改决定"),"resolved hides submitted draft");
+                Click(ActionButtonByText("更改决定"));
+                Assert(Answer().Text=="","edit resolved starts with no draft");
+                Answer().Text="改用补发的清单";
+                Click(ActionButtonByText("确认并执行"));
+                Assert(Log().Length==10 && Log().Last() is {Action:"decide",Answer:"改用补发的清单"},"change resolved answer");
+
+                var twin=new ProjectStore(root);
+                var waiting=twin.Load()!;
+                bool TrySend(ProjectStore writer,ProjectSnapshot seen){
+                    try{
+                        writer.Decide(seen,"two",seen.Feed.Projects[1].Issues[0].Resolution!,"investigate","");
+                        return true;
+                    }catch(Exception e) when(e is IOException or InvalidOperationException){return false;}
+                }
+                Assert(!TrySend(twin,waiting) && Log().Length==10,"fresh instance cannot resend pending request");
+                Display(ask with {LastId=Log().Last().Id});
+                var beforeRace=store.Load()!;
+                var peer=twin.Load()!;
+                var sends=Task.WhenAll(Task.Run(()=>TrySend(store,beforeRace)),Task.Run(()=>TrySend(twin,peer))).GetAwaiter().GetResult();
+                Assert(sends.Count(x=>x)==1 && !TrySend(twin,peer) && Log().Length==11,"two writers append once and reject stale view");
+                Refresh(false);
+                Assert(Has("已提交，等待接收") && !Offers("请智能体调查"),"poll detects other instance while feed unchanged");
+                using(var copy=new Shell(Path.Combine(root,"inbox"),true)){
+                    var page=copy.projectPage=new(copy.UpdateProjectBadge,root);
+                    copy.Show();Wait(()=>copy.Visible);
+                    copy.projectTab.PerformClick();Wait(()=>page.IsLoaded);
+                    var reload=page.RefreshAsync(true);
+                    Wait(()=>reload.IsCompleted);reload.GetAwaiter().GetResult();
+                    page.Navigate("two",2);Wait(()=>true);
+                    Assert(Find<C.TextBlock>(page).Any(x=>x.IsVisible && x.Text=="已提交，等待接收") &&
+                        !Find<C.Button>(page).Any(x=>x.IsVisible && x.Content is C.TextBlock t && t.Text is "确认并执行" or "请智能体调查") &&
+                        copy.projectCount==1,"reopen while waiting shows pending without submit actions");
+                    copy.Close();
+                }
+                var links=new ProjectStore(Directory.CreateDirectory(Path.Combine(root,"links")).FullName);
+                string linkedSource=Path.Combine(root,"linked-view.json");
+                Assert(CreateTestLink(linkedSource,file,IntPtr.Zero) && CreateTestLink(links.Feedback,store.Feedback,IntPtr.Zero) &&
+                    CreateTestLink(links.Decisions,store.Decisions,IntPtr.Zero),"test links created");
+                File.WriteAllText(links.Source,linkedSource);
+                var linked=links.Load()!;
+                Assert(linked.History.SequenceEqual(store.Load()!.History) && linked.Feed.Start==sample.Start &&
+                    linked.DecisionStamp==null && linked.Decisions.Length==0,"legacy linked source and feedback readable, linked queue rejected");
+                links.Save(linked,linked.History.Last());
+                Assert(links.Load()!.History.Length==linked.History.Length+1 &&
+                    previousFeedback.SequenceEqual(File.ReadAllBytes(store.Feedback)),"legacy linked feedback replaced independently");
+                File.Delete(links.Decisions);
+                File.Delete(linkedSource);
+                Assert(Log().Length==11,"original queue preserved after link check");
+
+                var proofIssue=Card(ask with {CaseId=new('e',64),Kind="investigation",State="blocked",Options=[],Question="能否核实图中标记？"});
+                var policy=Card(ask with {CaseId=new('d',64)}) with {Id="policy",Comparison=null,Visual=null,VisualOptions=null};
+                Write(sample with {Projects=[sample.Projects[1] with {Issues=[proofIssue,policy]}]});
+                Refresh();view.Navigate("two",2);Wait(()=>true);
+                Assert(Has("待补证") && Has("需你决定") && Has(proofIssue.Resolution!.Question) && Has(ask.Question) &&
+                    shell.projectCount==2 && !Has("处理提醒"),"two resolution cards with investigation and decision");
+                Wait(()=>Find<C.Image>(view).Count(x=>x.IsVisible && x.Source!=null)==2);
+                Click(ActionButtonByText("查看依据"));
+                var proofText=Find<C.Expander>(view).First(x=>Equals(x.Header,"技术原文与文件路径"));
+                proofText.IsExpanded=true;Wait(()=>true);
+                Assert(Find<C.TextBox>(proofText).Single().Text==proofIssue.Evidence,"first resolution card keeps picture and evidence");
+                view.Navigate("two",2,policy.Id);Wait(()=>true);
+                Assert(Find<C.Border>(view).First(b=>b.Tag is ProjectIssue).Tag is ProjectIssue {Id:"policy"} &&
+                    OffersDecisionChoice(),"second resolution card opens first with choices");
+                bool OffersDecisionChoice()=>Find<C.Button>(view).Any(x=>x.IsVisible && x.Content is C.TextBlock t && t.Text=="A　"+ask.Options[0]);
+                Write(sample);Refresh();
             }
             shell.SelectTab(null);
             Assert(!shell.projectHost!.Visible && shell.home.Visible,"exit");
