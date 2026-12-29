@@ -9,6 +9,7 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="../SkillCenter/vendor/WebView2/Microsoft.Web.WebView2.Core.dll" Private="true"/>
     <Reference Include="YamlDotNet"><HintPath>../SkillCenter/vendor/YamlDotNet.dll</HintPath></Reference>
     <ProjectReference Include="../SkillCenter/SkillCenter.csproj"/>
     <Using Include="System.IO" />
