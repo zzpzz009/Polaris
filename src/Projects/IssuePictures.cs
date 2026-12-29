@@ -65,15 +65,43 @@ internal record IssuePictures(string Title,IssuePicture Left,IssuePicture Right,
 
 internal sealed partial class ProjectBoard
 {
-    static C.Border Illustration(string id,string folder,JsonElement visual,bool preload){
-        var host=new C.Border{Tag=id};
+    static C.Border Illustration(ProjectIssue issue,string folder,bool preload){
+        var host=new C.Border{Tag=issue.Id};
+        var views=new List<(string Caption,JsonElement Source,bool Suggested)>();
+        if(issue.Visual is {} primary)views.Add(("原对照",primary,false));
+        foreach(var view in issue.Suggestions())views.Add((view.Caption,view.Source,true));
+        if(views.Count==0)return host;
+        var panel=new C.StackPanel();
+        var picture=new C.Border();
+        var warning=Text("按文件名和尺寸配对，机位与画面内容待核对。",12,Amber,false,true);
+        var picker=new C.ComboBox{ItemsSource=views.Select(x=>x.Caption).ToArray(),SelectedIndex=0,
+            FontSize=13,Padding=new(8,5,8,5),MinHeight=28};
+        if(views.Count>1){
+            var row=Grid(0,12,-1);
+            Add(row,Text("切换视角",13,Ink,true),0);
+            W.Automation.AutomationProperties.SetName(picker,"切换视角");
+            Add(row,picker,2);Push(panel,row,7);
+        }
+        Push(panel,warning,6);
+        panel.Children.Add(picture);
+        int revision=0;
         async void Load(){
-            host.Child=Text("正在核对图片…",12,Muted);
-            var pair=await Task.Run(()=>IssuePictures.Load(folder,visual)).ConfigureAwait(false);
+            int index=picker.SelectedIndex;
+            if(index<0)return;
+            int requested=++revision;
+            var view=views[index];
+            host.Child=panel;
+            warning.Visibility=view.Suggested?W.Visibility.Visible:W.Visibility.Collapsed;
+            picture.Child=Text("正在核对图片…",12,Muted);
+            picker.IsEnabled=false;
+            var pair=await Task.Run(()=>IssuePictures.Load(folder,view.Source)).ConfigureAwait(false);
             _=host.Dispatcher.BeginInvoke(new Action(()=>{
-                host.Child=pair==null?Text("对照图缺失或校验未通过，请查看文字依据。",13,Muted,false,true):Pictures(pair);
+                if(revision!=requested)return;
+                picker.IsEnabled=true;
+                picture.Child=pair==null?Text("对照图缺失或校验未通过，请查看文字依据。",13,Muted,false,true):Pictures(pair);
             }));
         }
+        picker.SelectionChanged+=(_,_)=>Load();
         if(preload)Load();
         else host.Child=Button(Text("查看对照图",13,Blue,true),Load,Tint);
         return host;

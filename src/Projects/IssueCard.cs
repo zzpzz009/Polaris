@@ -40,8 +40,8 @@ internal sealed partial class ProjectBoard
             Row("资料显示",c.Meaning);
             Row("怎么核对",c.Action);
         }
-        if(issue.Visual is {} visual && snapshot?.Visuals is {} folder)
-            Push(panel,Illustration(issue.Id,folder,visual,preload),3);
+        if(issue.HasPictures && snapshot?.Visuals is {} folder)
+            Push(panel,Illustration(issue,folder,preload),3);
         panel.Children.Add(new C.Border{Height=1,Background=Line,Margin=new(0,7,0,9)});
         var tools=Grid(0,14,-1,8,0);
         bool focused=issue.Id==focusedIssue;

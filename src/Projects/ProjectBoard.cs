@@ -226,17 +226,47 @@ internal sealed partial class ProjectBoard:C.Grid
         Push(source,Text(p.Note,12,Muted,false,true),0);
     }
     void Changes(ProjectItem p){
+        var updates=p.Highlights??p.Changes;
         var info=Section(body,"最近变化");
-        Push(info,Text("按采样时间排列，文件变化和终答数量不能代表完成的任务数。",13,Muted,false,true),0);
-        if(p.Changes.Length==0)Push(info,Text("  暂无已记录的变化",13,Muted),0);
-        foreach(var c in p.Changes.OrderByDescending(c=>c.Time).Take(shown)){
-            var line=new C.StackPanel();
-            Push(line,Text(When(c.Time)+"    "+c.Kind,12,Blue,true),4);
-            Push(line,Text(c.Title,13,Ink,true,true),4);
-            if(c.Body!="")Push(line,Text(c.Body,12,Muted,false,true),0);
-            Push(body,Box(line,pad:13),7);
+        var latest=p.Cut==0?"尚未取得采样":"最近核对  "+When(p.Cut);
+        if(p.Missing>0)latest+=$"   ·   有 {p.Missing} 个时段未采到数据";
+        Push(info,Text(latest,13,p.Missing>0?Amber:Muted,false,true),0);
+        if(p.Reviews.FirstOrDefault() is {State:"已生成候选"} review && p.Status.Length>0){
+            var link=Grid(-1,12,0);
+            Add(link,Text(p.Status,14,Ink,false,true),0);
+            Add(link,Text("查看复盘  ›",13,Blue,true),2);
+            var open=Button(link,()=>Navigate(p.Id,3),Soft);
+            open.Margin=new(0,9,0,0);
+            W.Automation.AutomationProperties.SetName(open,review.Title+"，查看复盘");
+            info.Children.Add(open);
         }
-        if(p.Changes.Length>shown)Push(body,Button(Text("再看 20 条",13,Blue),()=>{shown+=20;Render(false);}));
+        if(updates.Length==0){
+            var empty=Section(body,p.Cut==0?"暂无已记录的变化":"已采样时段内暂无可展示的项目变动");
+            var before=p.Changes.FirstOrDefault(x=>x.Kind=="接入前资料");
+            if(before!=null)Push(empty,Text(before.Title+"，已计入接入时的资料清单。",13,Muted,false,true),6);
+            foreach(var issue in p.Issues.Where(i=>Pending(p,i) && i.HasPictures).Take(3)){
+                var link=Grid(-1,10,0);
+                Add(link,Text(issue.Comparison?.Heading??issue.Title,14,Ink,true,true),0);
+                Add(link,Text("查看对照图  ›",13,Blue,true),2);
+                Push(empty,Button(link,()=>Navigate(p.Id,2,issue.Id),Tint),0);
+            }
+        }
+        foreach(var c in updates.OrderByDescending(c=>c.Time).Take(shown)){
+            var line=new C.StackPanel();
+            var head=Grid(0,10,-1);
+            Add(head,Pill(c.Kind,Blue,Tint),0);
+            Add(head,Text(When(c.Time)+"  记录",12,Muted),2);
+            Push(line,head,7);
+            Push(line,Text(c.Title,16,Ink,true,true),6);
+            if(c.Body!="")Push(line,Text(c.Body,14,Muted,false,true),0);
+            if(!string.IsNullOrWhiteSpace(c.Evidence)){
+                var panel=new C.StackPanel{Margin=new(0,8,0,0)};
+                Expand(panel,"查看变更依据",c.Evidence);
+                line.Children.Add(panel);
+            }
+            Push(body,Box(line,pad:16),10);
+        }
+        if(updates.Length>shown)Push(body,Button(Text("再看 20 条",13,Blue),()=>{shown+=20;Render(false);}));
     }
     static void Expand(C.Panel parent,string label,string content,bool open=false){
         var expander=new C.Expander{Header=label,FontSize=13,Foreground=Blue,Padding=new(0,5,0,5)};
@@ -255,7 +285,7 @@ internal sealed partial class ProjectBoard:C.Grid
         // Avoid decoding an entire project's archive when entering this tab.
         int previews=0;
         foreach(var issue in p.Issues.OrderByDescending(x=>x.Id==focusedIssue).ThenByDescending(x=>Pending(p,x))){
-            IssueCard(p,issue,issue.Visual!=null && previews++<2);
+            IssueCard(p,issue,issue.HasPictures && previews++<2);
         }
     }
     void Reviews(ProjectItem p){
