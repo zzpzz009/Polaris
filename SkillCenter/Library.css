@@ -126,21 +126,21 @@ input { flex: 1; max-width: 300px; min-width: 165px; border: 1px solid #d8e0ec; 
 .amber { color: #94550f; background: #fff1dc }
 .mcp-filter { border: 1px solid var(--line); background: white; font-weight: 500 }
 .mcp-filter[aria-pressed=true] { border-color: #9eb9e9; color: #174e97; background: var(--pale) }
-.mcp-group { border-bottom: 1px solid var(--line) }
-.mcp-group:last-child { border-bottom: 0 }
-.mcp-group>summary {
+.skill-group { border-bottom: 1px solid var(--line) }
+.skill-group:last-child { border-bottom: 0 }
+.skill-group>summary {
     display: flex; align-items: center; gap: 12px; padding: 14px 18px;
     background: linear-gradient(95deg,#f3f7ff,#fff 80%); overflow-wrap: anywhere;
 }
-.mcp-group>summary:hover { background: #eaf2ff }
-.mcp-group[open]>summary { border-bottom: 1px solid var(--line) }
+.skill-group>summary:hover { background: #eaf2ff }
+.skill-group[open]>summary { border-bottom: 1px solid var(--line) }
 .collection strong { min-width: 0; color: #173a73; font-size: 15px }
 .collection .badge { background: #e2edff; font-weight: 600 }
 .mcp-line { display: block; color: #146958; font-size: 12px; margin-top: 4px; overflow-wrap: anywhere }
 .chevron { font-size: 23px; line-height: 1; padding-inline: 5px; color: var(--blue) }
-.mcp-group[open] .chevron { transform: rotate(90deg) }
-.mcp-group .item { border-left: 3px solid #d6e5fc; padding-left: 15px }
-.mcp-group .item.selected { border-left-color: var(--blue); box-shadow: none }
+.skill-group[open] .chevron { transform: rotate(90deg) }
+.skill-group .item { border-left: 3px solid #d6e5fc; padding-left: 15px }
+.skill-group .item.selected { border-left-color: var(--blue); box-shadow: none }
 .choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 10px; margin: 13px 0 }
 .agent { background: white; padding: 10px 13px; border: 1px solid var(--line); border-radius: 9px; min-width: 0 }
 .agent[aria-pressed=true] { background: #edf4ff; border-color: #6498df; box-shadow: inset 0 0 0 1px #6498df }
