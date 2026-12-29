@@ -8,3 +8,7 @@
 /tests/bin/
 /tests/obj/
 /tests/runs/
+/SkillCenter/bin/
+/SkillCenter/obj/
+/SkillCenter.Tests/bin/
+/SkillCenter.Tests/obj/

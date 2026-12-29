@@ -10,7 +10,7 @@ internal sealed partial class Shell
         toolsButton=ActionButton("工具",Paper,Ink,ShowToolMenu);
         toolsButton.Content=(g,b)=>DrawSegment(g,b);
         nav.Controls.Add(toolsButton);
-        tips.SetToolTip(toolsButton,"工具 · CC Switch 和 Antigravity Manager");
+        tips.SetToolTip(toolsButton,"工具 · CC Switch、Antigravity Manager 和技能管理中心");
     }
 
     void ShowToolMenu(){
@@ -44,6 +44,16 @@ internal sealed partial class Shell
                 item.Disposed+=(_,_)=>image.Dispose();
             }catch(Exception){ /* Keep the launch glyph when a shortcut has no readable icon. */ }
         }
+        var center=Path.Combine(AppContext.BaseDirectory,"SkillCenter","SkillCenter.exe");
+        if(File.Exists(center)){
+            MenuItem(menu,"技能管理中心","\uE8F1",()=>{
+                try{
+                    Process.Start(new ProcessStartInfo(center){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(center)!})?.Dispose();
+                }catch(Exception ex){
+                    MessageBox.Show(this,ex.Message,"无法打开技能管理中心",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                }
+            });
+        }else MenuItem(menu,"技能管理中心","\uE8F1",badge:"未安装");
         return menu;
     }
 

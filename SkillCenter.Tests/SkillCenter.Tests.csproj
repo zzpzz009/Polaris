@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="YamlDotNet"><HintPath>../SkillCenter/vendor/YamlDotNet.dll</HintPath></Reference>
+    <ProjectReference Include="../SkillCenter/SkillCenter.csproj"/>
+    <Using Include="System.IO" />
+  </ItemGroup>
+</Project>

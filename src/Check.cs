@@ -45,7 +45,7 @@ internal static class Check
         }
         using(var tools=shell.ToolsMenu()){
             tools.Show(shell,new Point(40,70));Pump();
-            Require(tools.Items.OfType<ToolStripMenuItem>().Select(i=>i.Text).SequenceEqual(["CC Switch","Antigravity Manager"]),"management tools");
+            Require(tools.Items.OfType<ToolStripMenuItem>().Select(i=>i.Text).SequenceEqual(["CC Switch","Antigravity Manager","技能管理中心"]),"management tools");
             Capture(tools,"tools-menu");
             tools.Close();Pump();
         }
