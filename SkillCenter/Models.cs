@@ -7,6 +7,7 @@ public sealed record Skill(Root Root, string Folder, string Name, string Descrip
     string Source = "")
 {
     public List<string> Directories {get;init;}=[];
+    internal string[] Dependencies { get; init; } = [];
 }
 public sealed record Inventory(List<Skill> Items, List<string> Warnings)
 {

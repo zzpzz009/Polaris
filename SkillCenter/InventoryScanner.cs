@@ -227,7 +227,7 @@ public static class InventoryScanner
         var directories = new List<string>();
         var issues = new List<string>();
         var buffer = new byte[64 * 1024];
-        string? header = null;
+        string? header = null, agentMetadata = null;
         var pending = new Stack<DirectoryInfo>();
         pending.Push(new DirectoryInfo(physical));
         while (pending.TryPop(out var dir))
@@ -268,6 +268,9 @@ public static class InventoryScanner
                         while ((count = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false)) > 0)
                         {
                             token.ThrowIfCancellationRequested();
+                            if (relative.Equals("agents/openai.yaml", StringComparison.OrdinalIgnoreCase)
+                                && stream.Position == stream.Length && stream.Position == count)
+                                agentMetadata = Encoding.UTF8.GetString(buffer, 0, count);
                             if (decoder != null)
                             {
                                 try
@@ -326,11 +329,11 @@ public static class InventoryScanner
             issues.Add("未能核实技能名称，不能按目录名推断身份");
         var source = LockHint(new DirectoryInfo(physical), issues);
         return new(root, Path.GetFileName(path), name, description, version, path, physical, linked,
-            files, issues, source) { Directories = directories };
+            files, issues, source) { Directories = directories, Dependencies = McpDependencies.Read(header!, agentMetadata) };
     }
 
     // Only consume scalar events. Never construct objects or expand aliases from a skill.
-    static (string, string, string) Fields(string header, List<string> issues)
+    internal static (string, string, string) Fields(string header, List<string> issues)
     {
         var lines = header.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r','\n').Split('\n');
         if (lines[0].TrimEnd() != "---") return ("", "", "");

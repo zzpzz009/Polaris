@@ -20,6 +20,7 @@ public partial class CenterWindow : Window
         InitializeComponent();
         this.executable = executable;
         this.data = data;
+        providerHome = roots == null ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : null;
         this.roots = roots ?? InventoryScanner.Defaults(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         decisions = new Decisions(data);
         Loaded += async (_, _) => await Connect();
@@ -122,6 +123,7 @@ public partial class CenterWindow : Window
     }
 
     readonly List<Root> roots;
+    readonly string? providerHome;
     readonly Decisions decisions;
     WebView2? library;
     CatalogData? model;
@@ -285,7 +287,7 @@ public partial class CenterWindow : Window
         try
         {
             await Send("loading", "正在核对中央技能库与各端文件…");
-            var snapshot = await active.ReadCatalogAsync(roots, request.Token);
+            var snapshot = await active.ReadCatalogAsync(roots, request.Token, providerHome);
             if (server != active || scanning != request || advanced) return;
             model = decisions.Apply(snapshot);
             await Send("ready");

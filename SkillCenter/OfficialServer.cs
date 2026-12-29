@@ -117,22 +117,23 @@ internal sealed class OfficialServer(string executable) : IDisposable
 
     internal async Task<SyncSnapshot> ReadSyncAsync(CancellationToken token)
     {
-        var (overview, targets, diff, _) = await ReadStateAsync(false, token).ConfigureAwait(false);
+        var (overview, targets, diff, _, _) = await ReadStateAsync(false, token).ConfigureAwait(false);
         return SyncSnapshot.Parse(overview, targets, diff);
     }
 
-    internal async Task<CatalogData> ReadCatalogAsync(List<Root> defaults, CancellationToken token)
+    internal async Task<CatalogData> ReadCatalogAsync(List<Root> defaults, CancellationToken token, string? providerHome = null)
     {
-        var (overview, targets, diff, resources) = await ReadStateAsync(true, token).ConfigureAwait(false);
+        var (overview, targets, diff, resources, bundles) = await ReadStateAsync(true, token).ConfigureAwait(false);
         return await Task.Run(() =>
         {
             var roots = Catalog.Roots(overview, targets, defaults);
             var inventory = InventoryScanner.Scan(roots, token);
-            return Catalog.Build(overview, targets, diff, resources, inventory, roots);
+            var providers = providerHome == null ? null : ProviderScan.Find(providerHome, token);
+            return Catalog.Build(overview, targets, diff, resources, inventory, roots, providers, bundles);
         }, token).ConfigureAwait(false);
     }
 
-    async Task<(string, string, string, string)> ReadStateAsync(bool includeLibrary, CancellationToken token)
+    async Task<(string, string, string, string, string?)> ReadStateAsync(bool includeLibrary, CancellationToken token)
     {
         int pid;
         lock (gate)
@@ -156,7 +157,26 @@ internal sealed class OfficialServer(string executable) : IDisposable
         var targets = await Read("api/targets?scope=all").ConfigureAwait(false);
         var diff = await Read("api/diff").ConfigureAwait(false);
         var resources = includeLibrary ? await Read("api/resources?kind=skill").ConfigureAwait(false) : "";
-        return (overview, targets, diff, resources);
+        string? bundles = null;
+        if (includeLibrary && resources.Contains("\"bundle\"", StringComparison.Ordinal))
+        {
+            bundles = await OptionalBundles(() => Read("api/bundles"), token, stop.Token).ConfigureAwait(false);
+            if (!IsRunning || ListenerPid() != pid) throw new IOException();
+        }
+        return (overview, targets, diff, resources, bundles);
+    }
+
+    // A package remains read-only even when its optional version request times out.
+    internal static async Task<string?> OptionalBundles(Func<Task<string>> read,
+        CancellationToken request, CancellationToken shutdown)
+    {
+        try { return await read().ConfigureAwait(false); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
+        {
+            request.ThrowIfCancellationRequested();
+            shutdown.ThrowIfCancellationRequested();
+            return null;
+        }
     }
 
     void OnExit(object? sender, EventArgs e)

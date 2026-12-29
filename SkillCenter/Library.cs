@@ -29,7 +29,7 @@ internal static class Library
     internal static string TargetHint(CatalogData model, string id, string? rowId)
     {
         var target = model.Agents.Find(a => a.Id == id && a.Enabled);
-        var row = model.Rows.Find(r => r.Id == rowId && !r.Managed && r.Hold == "");
+        var row = model.Rows.Find(r => r.Id == rowId && r.Intake && r.Hold == "");
         if (target == null || row == null) return "目标管理 · 修改分发范围后，请在同步页核对整批变更。";
         var copies = row.Copies.Where(c => c.AgentId == id).ToList();
         if (copies.Count == 1 && string.Equals(Path.GetDirectoryName(copies[0].Path), target.Path, StringComparison.OrdinalIgnoreCase))
@@ -93,7 +93,7 @@ internal sealed class Decisions(string directory)
         try
         {
             var values = Read();
-            return model with { Rows = model.Rows.Select(r => r.Managed ? r :
+            return model with { Rows = model.Rows.Select(r => !r.Intake ? r :
                 r with { Hold = values.GetValueOrDefault(r.Id, "") }).ToList() };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
@@ -105,7 +105,7 @@ internal sealed class Decisions(string directory)
 
     internal CatalogData Decide(CatalogData model, string action, string id)
     {
-        if (!Fingerprint(id) || !model.Rows.Exists(r => !r.Managed && r.Id == id))
+        if (!Fingerprint(id) || !model.Rows.Exists(r => r.Intake && r.Id == id))
             throw new InvalidDataException();
         var values = Read();
         switch (action)

@@ -57,7 +57,11 @@ summary { cursor: pointer }
 .banner { padding: 22px; background: #edf4ff; border: 1px solid #d5e5fe; color: #245795 }
 .banner p { margin: 6px 0 14px }
 .banner+.bar { margin-top: 16px }
+.totals { margin-top: 12px; color: var(--blue); font-size: 13px }
 .toolbar { margin: 22px 0 15px }
+#owner-filter { border: 1px solid #d8e0ec; border-radius: 8px; height: 38px; padding: 0 8px; font: inherit; font-size: 13px; color: inherit; background: white }
+#clear-package { max-width: min(215px,100%); background: var(--pale); border-radius: 6px }
+#clear-package .clip { margin: 0 }
 .tabs { gap: 2px }
 .tab { padding: 7px 10px; border-radius: 7px; color: var(--muted); font-size: 13px }
 .tab span { margin-left: 7px; font-size: 12px }
@@ -83,6 +87,12 @@ input { flex: 1; max-width: 300px; min-width: 165px; border: 1px solid #d8e0ec; 
 .head span { color: inherit; font-weight: 500; font-size: inherit; margin: 0 }
 .flag { flex: 0 0 88px; color: #7588a3; justify-content: space-between }
 .badge { display: inline-block; font-size: 12px; border-radius: 6px; padding: 3px 8px; color: #245795; background: var(--pale) }
+.owner { display: inline-block; font-size: 12px; padding: 2px 6px; margin: 3px 6px 0 0; border-radius: 5px; background: var(--pale); color: #245795 }
+.item .owner { max-width: 100%; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.owner.upstream { color: #136653; background: #e2f5ee }
+.owner.plugin { color: #614198; background: #f0ebfc }
+.owner.builtin, .owner.local { color: #435873; background: #edf1f7 }
+.item .provider-state { vertical-align: middle }
 .amber { color: #94550f; background: #fff1dc }
 .choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 10px; margin: 13px 0 }
 .agent { background: white; padding: 10px 13px; border: 1px solid var(--line); border-radius: 9px; min-width: 0 }
