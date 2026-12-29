@@ -240,6 +240,15 @@ public partial class CenterWindow : Window
             return;
         }
         if (action == "refresh") { await Refresh(); return; }
+        if (action == "self-version")
+        {
+            var row = model?.Rows.Find(r => r.Managed && r.Id == id && r.CanSelfVersion);
+            if (row != null && MessageBox.Show(this,
+                $"将 {row.Name} 的版本 {row.Version} 写进中央 SKILL.md？以后刷新时，内容变化会自动升补丁号。链接入口将一起生效。请确认该技能由你维护。",
+                "设为自维护", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                await Refresh(row);
+            return;
+        }
         if (action is "ignore" or "independent" or "restore")
         {
             if (model == null) return;
@@ -271,7 +280,7 @@ public partial class CenterWindow : Window
         await library.ExecuteScriptAsync($"window.receive({payload})");
     }
 
-    async Task Refresh()
+    async Task Refresh(CatalogRow? claim = null)
     {
         var active = server;
         if (active == null || !active.IsRunning || advanced || closed.IsCancellationRequested) return;
@@ -289,6 +298,18 @@ public partial class CenterWindow : Window
             await Send("loading", "正在核对中央技能库与各端文件…");
             var snapshot = await active.ReadCatalogAsync(roots, request.Token, providerHome);
             if (server != active || scanning != request || advanced) return;
+            var versions = new VersionBook(data);
+            snapshot = versions.Apply(snapshot, out var written, claim);
+            if (written)
+            {
+                var reread = await active.ReadCatalogAsync(roots, request.Token, providerHome);
+                if (server != active || scanning != request || advanced) return;
+                var verified = versions.Apply(reread, out _);
+                snapshot = verified with
+                {
+                    Warnings = verified.Warnings.Union(snapshot.Warnings).ToList()
+                };
+            }
             model = decisions.Apply(snapshot);
             await Send("ready");
         }

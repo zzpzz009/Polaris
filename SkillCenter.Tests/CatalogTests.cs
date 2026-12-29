@@ -49,6 +49,29 @@ internal static class CatalogTests
         var zero = summary.Replace("Count\":1", "Count\":0");
         var noSkills = config.Replace("Count\":1", "Count\":0");
         CatalogData Empty(params Skill[] skills) => Catalog.Build(zero, noSkills, diff, empty, new([.. skills], []));
+        var beta = new Root("共享", @"C:\pilot\off");
+        var two = noSkills.Replace("false", "true");
+        const string only = """{"skill":"demo","action":"local","reason":"local only","kind":"skill"}""";
+        var locals = diff.Replace("\"items\":[]", "\"items\":[" + only + "]");
+        var one = Sample(alpha, "demo", "");
+        var other = Sample(beta, "demo", "");
+        CatalogData Compare(Skill second) => Catalog.Build(zero, two, locals, empty, new([one, second], []));
+        var match = Compare(other);
+        Check(match.Rows.Single().Adoption is { Kind: "same", Distinct: 2, Uncovered.Length: 0 } a &&
+            a.SourceId == match.Agents.Single(c => c.Shared).Id, "identical unversioned copies suggest shared source");
+        Check(Compare(Sample(beta, "demo", "", "changed")).Rows.Single().Adoption is { Kind: "review", SourceId: "" },
+            "different script blocks consolidation");
+        Check(Compare(other with { Source = "installer" }).Rows.Single().Adoption?.Kind == "review" &&
+            Compare(other with { Linked = true, Physical = one.Path }).Rows.Single().Adoption?.Kind == "review" &&
+            Compare(other with { Issues = ["unreadable"] }).Rows.Single().Adoption?.Kind == "review" &&
+            Compare(other with { Version = "2" }).Rows.Single().Adoption?.Kind == "review", "unverified origins and versions");
+        Check(Catalog.Build(zero, two, locals, empty, new([one], [])).Rows.Single().Adoption is
+            { Kind: "single", Uncovered.Length: 1 }, "other configured targets are not promises of distribution");
+        var junction = old with { Physical = source.Physical, Linked = true, Files = source.Files, Version = source.Version };
+        Check(Catalog.Build(summary, config, diff, resources, new([source, junction], [])).Rows.Single().Adoption is
+            { Kind: "linked", Following: 1, Distinct: 1 }, "physical link to central verified");
+        Check(Catalog.Build(summary, config, diff, resources, new([source, junction with { Physical = old.Path, Linked = false }], []))
+            .Rows.Single().Adoption is { Kind: "partial", Following: 0 }, "same bytes do not imply central link");
         var none = Empty();
         Check(none.Rows.Count == 0 && none.Warnings.Count > 0, "zero scan guard");
         var rows = Empty(common, linked, local);
