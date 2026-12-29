@@ -17,7 +17,7 @@ button:disabled { opacity: .6; cursor: default }
 :focus-visible { outline: 2px solid #6496dd; outline-offset: -2px }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round }
 h1, h2, h3, p { margin: 0 }
-h1 { font-size: 26px; letter-spacing: -.7px }
+h1 { font-size: 26px; letter-spacing: -.4px; color: #142a49 }
 h2 { font-size: 20px; line-height: 1.5 }
 h3 { font-size: 14px; margin: 20px 0 10px }
 aside, main, #panel { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
@@ -29,6 +29,7 @@ aside button { width: 100%; padding: 11px 12px; margin-bottom: 6px; border-radiu
 aside b { margin-left: auto; font-size: 12px; color: var(--blue); background: white; padding: 1px 6px; border-radius: 11px }
 aside b:empty { display: none }
 [aria-current=page], .tab[aria-pressed=true] { background: #dfeafe; color: #124fae; font-weight: 600 }
+nav button[aria-current=page] { box-shadow: inset 3px 0 #306ace; background: #e6efff }
 aside>button { margin-top: auto }
 footer { border-top: 1px solid var(--line); padding: 14px 10px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
 footer button { padding: 4px 0; width: auto; color: var(--muted) }
@@ -36,15 +37,20 @@ header { padding: 0 28px; min-height: 60px; background: white; border-bottom: 1p
 header strong { color: #17263d }
 header button { padding: 7px 10px; border-radius: 8px }
 #work { flex: 1; display: flex; overflow: hidden; position: relative }
-#page { flex: 1; min-width: 0; overflow: auto; padding: 30px clamp(20px,3vw,54px) 40px }
+#page { flex: 1; min-width: 0; overflow: auto; padding: 26px clamp(20px,3vw,54px) 40px }
 #content { max-width: 1230px; margin: 0 auto; overflow-wrap: anywhere }
 .bar { flex-wrap: wrap }
 .between, header { justify-content: space-between }
 .center { justify-content: center; margin-top: 14px }
 .btn { min-height: 36px; border: 1px solid #d5deeb; background: white; border-radius: 8px; padding: 7px 13px; font-size: 13px; font-weight: 600 }
-.btn:hover { background: #edf3fd }
+.btn:hover { background: #edf3fd; border-color: #b7ccee }
+.btn.install { color: #1b59bb; border-color: #bfd2f3 }
+.title { gap: 16px }
+.secondary { border-left: 1px solid #d5deeb; padding: 2px 0 2px 16px; color: #536884; font-weight: 400 }
+.secondary span { margin-left: 3px; font-weight: 600 }
+.secondary:hover { background: transparent }
 .primary { background: var(--blue); border-color: var(--blue); color: white }
-.primary:hover { color: white; background: #104998 }
+.primary:hover { color: white; background: #104998; border-color: #104998 }
 .lead { color: var(--muted); margin-top: 7px; font-size: 13px }
 .muted, .path { font-size: 12px; color: var(--muted) }
 .path { font-family: Consolas, monospace }
@@ -54,10 +60,35 @@ header button { padding: 7px 10px; border-radius: 8px }
 .warning { background: #fff4e2; color: #815118 }
 summary { cursor: pointer }
 .warning:not([open]) summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.banner { padding: 22px; background: #edf4ff; border: 1px solid #d5e5fe; color: #245795 }
-.banner p { margin: 6px 0 14px }
+.banner {
+    position: relative; isolation: isolate; overflow: hidden;
+    background: linear-gradient(113deg,#f0f6ff 20%,#e0edff 95%);
+    padding: 26px 30px; border: 1px solid #cddff9; border-radius: 16px; color: #193969;
+}
+.banner::before {
+    content: ""; position: absolute; z-index: -1; inset: 0 0 0 50%; opacity: .46;
+    background: radial-gradient(#8eb4ed 1px, transparent 1.2px) 0 0 / 14px 14px;
+    mask-image: linear-gradient(90deg,transparent,#000);
+}
+.library-art { position: absolute; z-index: -1; top: 50%; right: 4%; transform: translateY(-50%); width: min(32%,265px); height: auto; stroke: none }
+.intro { max-width: 64% }
+.banner h2 { font-size: 22px }
+.banner .primary { padding: 9px 18px; box-shadow: 0 3px 7px #14499f23 }
+.section-title { margin: 20px 0 10px }
+.section-title h3 { margin: 0; font-size: 16px }
+.section-title .link { font-weight: 400 }
+.previews .item { padding: 14px 20px; gap: 16px }
+.previews .item::before {
+    content: ""; width: 34px; height: 36px; border: 1px solid #d9e6fa; border-radius: 9px;
+    background: linear-gradient(#5486d6 0 0) 10px 11px / 14px 2px no-repeat,
+        linear-gradient(#86a8df 0 0) 10px 17px / 14px 2px no-repeat,
+        linear-gradient(#86a8df 0 0) 10px 23px / 9px 2px no-repeat, #eff5ff;
+}
+.previews .clip { margin: 0 }
+.previews .versions { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px }
+.previews+.warning { padding: 10px 14px; background: #fff8eb; border: 1px solid #f3e5cc }
+.banner p { margin: 6px 0 18px; color: #465f84; font-size: 14px }
 .banner+.bar { margin-top: 16px }
-.totals { margin-top: 12px; color: var(--blue); font-size: 13px }
 .toolbar { margin: 22px 0 15px }
 #owner-filter { border: 1px solid #d8e0ec; border-radius: 8px; height: 38px; padding: 0 8px; font: inherit; font-size: 13px; color: inherit; background: white }
 #clear-package { max-width: min(215px,100%); background: var(--pale); border-radius: 6px }
@@ -66,7 +97,7 @@ summary { cursor: pointer }
 .tab { padding: 7px 10px; border-radius: 7px; color: var(--muted); font-size: 13px }
 .tab span { margin-left: 7px; font-size: 12px }
 input { flex: 1; max-width: 300px; min-width: 165px; border: 1px solid #d8e0ec; border-radius: 8px; height: 38px; padding: 0 12px; font-size: 13px }
-.box { container-type: inline-size; border-radius: 12px; border: 1px solid var(--line); background: white; overflow: hidden }
+.box { container-type: inline-size; border-radius: 12px; border: 1px solid var(--line); background: white; overflow: hidden; box-shadow: 0 3px 9px #243d6706 }
 .empty { padding: 35px 20px; text-align: center; color: var(--muted) }
 .empty p { margin: 10px auto; max-width: 640px }
 .item, .head { width: 100%; padding: 17px 18px; border-bottom: 1px solid #e8edf5; overflow-wrap: anywhere }
@@ -83,8 +114,8 @@ input { flex: 1; max-width: 300px; min-width: 165px; border: 1px solid #d8e0ec; 
 .matrix .grow { flex: 2.4 }
 .matrix .versions { display: none }
 .attention { color: #94550f }
-.head { background: #f9fbfd; padding-block: 11px; font-size: 12px; color: var(--muted) }
-.head span { color: inherit; font-weight: 500; font-size: inherit; margin: 0 }
+.head { background: #f0f4fb; padding-block: 11px; font-size: 12px; color: var(--muted) }
+.head span { color: #475f80; font-weight: 600; font-size: inherit; margin: 0 }
 .flag { flex: 0 0 88px; color: #7588a3; justify-content: space-between }
 .badge { display: inline-block; font-size: 12px; border-radius: 6px; padding: 3px 8px; color: #245795; background: var(--pale) }
 .owner { display: inline-block; font-size: 12px; padding: 2px 6px; margin: 3px 6px 0 0; border-radius: 5px; background: var(--pale); color: #245795 }
@@ -125,6 +156,15 @@ input { flex: 1; max-width: 300px; min-width: 165px; border: 1px solid #d8e0ec; 
     #page { padding: 20px 18px }
     .toolbar { margin: 14px 0 }
     .btn { padding-inline: 9px }
+}
+@media (max-height: 710px) {
+    header { min-height: 48px }
+    #page { padding-block: 14px }
+    .banner { margin-top: 10px; padding: 16px 22px }
+    .banner p { margin: 3px 0 12px }
+    .section-title { margin: 12px 0 6px }
+    .previews .item { padding-block: 9px }
+    .library-art { max-height: 95% }
 }
 @media (max-width: 1040px) {
     #panel { position: absolute; inset: 0 0 0 auto; width: min(525px,100%); box-shadow: -20px 0 55px #20335028 }

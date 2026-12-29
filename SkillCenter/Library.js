@@ -2,11 +2,12 @@
 
 const $ = selector => document.querySelector(selector);
 const pages = {
-    library: { name: '技能库', filter: '全部', query: '', owner: 'all', package: '', origin: '' },
+    library: { name: '技能库', filter: '全部', query: '', owner: 'all' },
+    providers: { name: '外部提供', filter: '全部', query: '', owner: 'all', package: '', origin: '' },
     inbox: { name: '待纳管', filter: '待处理', query: '' },
     agents: { name: '智能体', filter: '全部', query: '' }
 };
-let data, agents, central, libraryRows, discovered, currentAgent;
+let data, agents, central, providers, discovered, currentAgent;
 let page = 'library', selected = '';
 let scroll = 0, panelScroll = 0;
 
@@ -46,14 +47,14 @@ function action(label, name, id = '', cls = 'btn') {
 function navState() {
     $('#crumb').textContent = pages[page].name;
     const counts = data && {
-        library: libraryRows.length,
+        library: central.length,
         inbox: discovered.filter(r => !r.hold).length,
         agents: data.agents.filter(a => !a.shared).length
     };
     for (const b of document.querySelectorAll('[data-page]')) {
         const key = b.dataset.page;
         b.disabled = !data;
-        b.setAttribute('aria-current', key === page ? 'page' : 'false');
+        b.setAttribute('aria-current', key === (page === 'providers' ? 'library' : page) ? 'page' : 'false');
         b.querySelector('b').textContent = counts ? counts[key] : '';
     }
     $('#version').textContent = data?.version ? 'Skillshare ' + data.version : '';
@@ -101,8 +102,8 @@ window.receive = payload => {
         data = payload.data;
         agents = new Map(data.agents.map(a => [a.id, a]));
         central = data.rows.filter(r => r.managed && !external(r));
-        const providers = data.rows.filter(external).sort((a, b) => providerRank(a) - providerRank(b));
-        libraryRows = central.concat(providers);
+        providers = data.rows.filter(external).sort((a, b) => providerRank(a) - providerRank(b));
+        if (!providers.length && page === 'providers') page = 'library';
         discovered = data.rows.filter(r => !r.managed && !external(r));
         // Agent IDs belong to one snapshot only.
         currentAgent = data.agents.find(a => currentAgent && a.path === currentAgent.path && a.target === currentAgent.target)
@@ -117,67 +118,88 @@ window.receive = payload => {
     }
 };
 
-function navigate(key) {
+function navigate(key, id = '') {
     page = key;
-    selected = '';
+    selected = id;
     render();
     $('#page').scrollTop = 0;
+}
+
+function showIntake(id = '') {
+    const filter = discovered.some(r => !r.hold) ? '待处理' : '处理记录';
+    Object.assign(pages.inbox, { filter, query: '' });
+    navigate('inbox', id);
+    if (id) $('.selected')?.scrollIntoView({ block: 'nearest' });
+}
+
+function emptyLibrary(content) {
+    const open = discovered.filter(r => !r.hold);
+    const next = discovered.length
+        ? button('btn primary', () => showIntake(), open.length ? '查看待纳管　→' : '查看处理记录　→')
+        : action('＋ 安装技能', 'install', '', 'btn primary');
+    const banner = div('banner', div('intro',
+        el('h2', '', '中央技能库还是空的'),
+        el('p', '', open.length ? '本机有 ' + open.length + ' 组技能待纳管。先选一组，核对各端版本。' :
+            discovered.length ? '本机技能已全部处理。可以查看记录或安装新技能。' : '安装第一个技能后，就能在这里管理版本和分发范围。'),
+        next),
+        $('#library-art').content.cloneNode(true));
+    content.append(banner);
+    if (open.length) {
+        content.append(div('bar between section-title', el('h3', '', '本机发现'),
+            button('link', () => showIntake(), '查看全部 ' + open.length + ' 组　›')),
+            div('box previews', ...open.slice(0, 3).map(r =>
+                button('item', () => showIntake(r.id), ...summary(r)))));
+    }
+    if (!data.rows.length) content.append(div('bar', action('重新读取', 'refresh'), action('管理目标', 'targets')));
+    selected = '';
+    panel();
 }
 
 function render() {
     navState();
     const content = $('#content');
     const config = pages[page];
-    const library = page === 'library', inbox = page === 'inbox';
+    const library = page === 'library', supplied = page === 'providers', inbox = page === 'inbox';
     const tools = div('bar');
     const heading = el('h1', '', config.name);
-    content.replaceChildren(div('bar between', heading, tools));
+    const title = div('bar title', heading);
+    content.replaceChildren(div('bar between', title, tools));
     if (library) {
-        tools.append(span('muted', '仅中央库'), action('检查更新', 'updates'), action('核对整批同步', 'sync'), action('＋ 安装技能', 'install', '', 'btn primary'));
+        if (providers.length) {
+            const link = button('link secondary', () => {
+                Object.assign(pages.providers, { owner: 'all', package: '', origin: '', query: '' });
+                navigate('providers');
+            }, '外部提供 ', span('', providers.length), '　›');
+            link.id = 'open-external';
+            link.title = '查看由插件或智能体维护的技能（只读）';
+            title.append(link);
+        }
+        tools.append(action('检查更新', 'updates'), action('核对整批同步', 'sync'));
+        if (central.length || discovered.length)
+            tools.append(action('＋ 安装技能', 'install', '', central.length ? 'btn primary' : 'btn install'));
         if (central.length)
             content.append(el('p', 'lead', '更新中央版本可能立即影响链接目录。同步范围以官方整批预览为准，搜索和筛选不会缩小范围。'));
+    } else if (supplied) {
+        const back = button('btn', () => navigate('library'), '← 返回技能库');
+        back.id = 'back-library';
+        tools.append(back);
+        content.append(el('p', 'lead', '只读查看插件和智能体内置的技能。版本更新由原提供方负责。'));
     } else if (inbox) {
         content.append(el('p', 'lead', '核对本机副本，选择一份作为收集来源。独立维护与忽略可在处理记录中恢复。'));
     } else {
         tools.append(action('管理目标', 'targets'));
         content.append(el('p', 'lead', '按端查看技能、副本和待新增项。是否已加载，需在对应客户端核实。'));
     }
+    if (library && !central.length) emptyLibrary(content);
     if (data.warnings.length) {
         content.append(el('details', 'warning', el('summary', '', '部分本机入口需要核实 · 查看 ' + data.warnings.length + ' 条提示'),
             ...data.warnings.map(w => el('p', '', w)), action('详细诊断', 'diagnostics', '', 'link')));
     }
-    if (library && libraryRows.length > central.length) {
-        const totals = div('bar between totals',
-            span('', '中央库 ' + central.length + ' 项　·　外部提供 ' + (libraryRows.length - central.length) + ' 项（只读）'));
-        if (!central.length) totals.append(button('link', () => {
-            pages.inbox.filter = '待处理';
-            pages.inbox.query = '';
-            navigate('inbox');
-        }, '查看待纳管　→'));
-        content.append(totals);
-    }
-    if (library && !libraryRows.length) {
-        const open = discovered.filter(r => !r.hold);
-        content.append(div('banner', el('h2', '', '中央技能库还是空的'),
-            el('p', '', open.length ? '发现 ' + open.length + ' 组待纳管技能，先选一组核对本机版本。' :
-                '可安装新技能，或到待纳管查看本机发现和处理记录。'),
-            button('btn primary', () => { pages.inbox.filter = '待处理'; navigate('inbox'); }, '查看待纳管　→')));
-        if (open.length) content.append(el('h3', '', '本机发现'), div('box', ...open.slice(0, 3).map(r =>
-            button('item', () => {
-                pages.inbox.query = '';
-                pages.inbox.filter = '待处理';
-                selected = r.id;
-                page = 'inbox';
-                render();
-            }, ...summary(r)))));
-        if (!data.rows.length) content.append(div('bar', action('重新读取', 'refresh'), action('管理目标', 'targets')));
-        selected = '';
-        return panel();
-    }
+    if (library && !central.length) return;
     if (page === 'agents') agentChooser(content);
     const input = el('input', '');
     input.type = 'search';
-    input.placeholder = '搜索技能、插件、MCP 或目录';
+    input.placeholder = supplied ? '搜索技能、插件或 MCP' : '搜索技能、来源或目录';
     input.setAttribute('aria-label', input.placeholder);
     input.value = config.query;
     input.addEventListener('input', () => {
@@ -189,11 +211,11 @@ function render() {
     const results = div('box');
     results.id = 'results';
     const toolbar = div('toolbar bar between', tabs);
-    if (library) {
+    if (library || supplied) {
         const select = el('select', '');
         select.id = 'owner-filter';
         select.setAttribute('aria-label', '按归属筛选');
-        for (const kind of ['all', 'central', 'upstream', 'plugin', 'builtin']) {
+        for (const kind of supplied ? ['all', 'plugin', 'builtin'] : ['all', 'central', 'upstream']) {
             const option = el('option', '', ownerNames[kind] || '全部归属');
             option.value = kind;
             select.append(option);
@@ -201,7 +223,7 @@ function render() {
         select.value = config.owner;
         select.addEventListener('change', () => {
             config.owner = select.value;
-            config.package = '';
+            if (supplied) config.package = '';
             selected = '';
             render();
             $('#owner-filter').focus();
@@ -266,12 +288,13 @@ function includesQuery(r, query) {
 function list() {
     const state = pages[page];
     const id = currentAgent?.id;
-    const rows = page === 'library' ? libraryRows.filter(r =>
+    const source = page === 'library' ? central : page === 'providers' ? providers : null;
+    const rows = source ? source.filter(r =>
         (state.owner === 'all' || ownerKind(r) === state.owner) && (!state.package ||
             (r.owner?.package === state.package && (r.owner.origin || '') === state.origin))) :
         page === 'inbox' ? discovered :
-        libraryRows.concat(discovered).filter(r => r.pending.includes(id) || r.copies.some(c => c.agentId === id));
-    const filters = page === 'inbox'
+        central.concat(providers, discovered).filter(r => r.pending.includes(id) || r.copies.some(c => c.agentId === id));
+    const filters = page === 'providers' ? { '全部': () => true } : page === 'inbox'
         ? { '待处理': r => !r.hold, '需核对': r => !r.hold && attention(r), '处理记录': r => r.hold }
         : { '全部': () => true, '需核对': attention, '待新增': r => page === 'agents' ? r.pending.includes(id) : r.pending.length };
     const tabs = $('#tabs');
@@ -296,7 +319,7 @@ function list() {
             '没有待处理的技能' : '当前范围没有技能';
         results.append(div('empty', msg, div('bar center', action('刷新列表', 'refresh', '', 'link'))));
     } else {
-        const columns = page === 'library' ? data.agents.filter(a => !a.shared &&
+        const columns = source ? data.agents.filter(a => !a.shared &&
             rows.some(r => r.pending.includes(a.id) || r.copies.some(c => c.agentId === a.id))) : [];
         const matrix = columns.length > 0 && columns.length <= 6;
         if (matrix) results.append(div('matrix head', span('grow', '技能 / 归属'), span('ver', '技能版本'),
@@ -331,9 +354,11 @@ function summary(r, columns = []) {
     const notes = copies.map(c => [agentName(c.agentId), version(c.version), c.label].join(' '));
     notes.push(...pending.map(k => agentName(k) + ' 待新增'));
     const shared = copies.filter(c => agents.get(c.agentId)?.shared);
-    const title = span('grow', el('strong', 'clip', r.name), ownerBadge(r));
+    const title = span('grow', el('strong', 'clip', r.name));
+    if (ownerKind(r) !== 'local') title.append(ownerBadge(r));
     if (external(r) && !id) title.append(span('muted provider-state', r.owner.state));
-    title.append(span('muted clip', r.description || r.key || r.source), span('muted versions', notes.join('　')));
+    if (page !== 'library' || central.length) title.append(span('muted clip', r.description || r.key || r.source));
+    title.append(span('muted versions', notes.join('　')));
     if (columns.length && shared.length)
         title.append(span('muted shared', shared.map(c => agentName(c.agentId) + ' ' + version(c.version) + ' ' + c.label).join('　')));
     for (const k of pending)
@@ -388,8 +413,8 @@ function panel(r) {
             div('subtitle provider-state', owner.state));
         if (owner.package) {
             const show = button('link', () => {
-                Object.assign(pages.library, { owner: owner.kind, package: owner.package, origin: owner.origin || '', filter: '全部', query: '' });
-                navigate('library');
+                Object.assign(pages.providers, { owner: owner.kind, package: owner.package, origin: owner.origin || '', filter: '全部', query: '' });
+                navigate('providers');
             }, '查看同包技能 →');
             show.id = 'show-package';
             const origin = owner.origin && owner.origin !== owner.package ? ' · ' + owner.origin : '';
