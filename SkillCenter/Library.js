@@ -2,7 +2,7 @@
 
 const $ = selector => document.querySelector(selector);
 const pages = {
-    library: { name: '技能库', filter: '全部', query: '', owner: 'all' },
+    library: { name: '技能库', filter: '全部', query: '', owner: 'all', state: 'all' },
     providers: { name: '外部提供', filter: '全部', query: '', owner: 'all', package: '', origin: '' },
     inbox: { name: '待纳管', filter: '待处理', query: '' },
     agents: { name: '智能体', filter: '全部', query: '' }
@@ -45,6 +45,7 @@ function action(label, name, id = '', cls = 'btn') {
 }
 
 function navState() {
+    $('#alerts')?.remove();
     $('#crumb').textContent = pages[page].name;
     const counts = data && {
         library: central.length,
@@ -180,6 +181,7 @@ function render() {
     const content = $('#content');
     const config = pages[page];
     const library = page === 'library', supplied = page === 'providers', inbox = page === 'inbox';
+    content.classList.toggle('library-page', library);
     const tools = div('bar');
     const heading = el('h1', '', config.name);
     const title = div('bar title', heading);
@@ -198,7 +200,7 @@ function render() {
         if (central.length || discovered.length)
             tools.append(action('＋ 安装技能', 'install', '', central.length ? 'btn primary' : 'btn install'));
         if (central.length)
-            content.append(el('p', 'lead', '更新中央版本可能立即影响链接目录。同步范围以官方整批预览为准，搜索和筛选不会缩小范围。'));
+            content.append(el('p', 'lead', '联接直接跟随中央库，受管副本通过同步更新。搜索和筛选不改变整批同步范围。'));
     } else if (supplied) {
         const back = button('btn', () => navigate('library'), '← 返回技能库');
         back.id = 'back-library';
@@ -212,8 +214,14 @@ function render() {
     }
     if (library && !central.length) emptyLibrary(content);
     if (data.warnings.length) {
-        content.append(el('details', 'warning', el('summary', '', '部分本机入口需要核实 · 查看 ' + data.warnings.length + ' 条提示'),
-            ...data.warnings.map(w => el('p', '', w)), action('详细诊断', 'diagnostics', '', 'link')));
+        const warnings = data.warnings.map(w => el('p', '', w));
+        if (library && central.length) {
+            const alerts = el('details', '', el('summary', '', glyph('warning'), data.warnings.length + ' 条提示'),
+                div('warning', el('strong', '', '部分本机入口需要核实'), ...warnings, action('详细诊断', 'diagnostics', '', 'link')));
+            alerts.id = 'alerts';
+            $('header [data-action=refresh]').before(alerts);
+        } else content.append(el('details', 'warning', el('summary', '', '部分本机入口需要核实 · 查看 ' + data.warnings.length + ' 条提示'),
+            ...warnings, action('详细诊断', 'diagnostics', '', 'link')));
     }
     if (library && !central.length) return;
     if (page === 'agents') agentChooser(content);
@@ -228,14 +236,30 @@ function render() {
     });
     const tabs = div('bar tabs');
     tabs.id = 'tabs';
-    const results = div('box');
+    const results = div(library ? 'card-grid' : 'box');
     results.id = 'results';
     const toolbar = div('toolbar bar between', tabs);
-    if (library || supplied) {
+    if (library) {
+        const select = el('select', '');
+        select.id = 'state-filter';
+        select.setAttribute('aria-label', '按更新和分发状态筛选');
+        for (const [kind, label] of [['all', '全部状态'], ['auto', '自动更新'], ['review', '需核对'], ['pending', '待新增']]) {
+            const count = central.filter(r => inState(r, kind)).length;
+            select.append(new Option(kind === 'all' ? label : label + '　' + count, kind));
+        }
+        select.value = config.state;
+        select.addEventListener('change', () => {
+            config.state = select.value;
+            selected = '';
+            list();
+        });
+        toolbar.append(select);
+    }
+    if (supplied) {
         const select = el('select', '');
         select.id = 'owner-filter';
         select.setAttribute('aria-label', '按归属筛选');
-        for (const kind of supplied ? ['all', 'plugin', 'builtin'] : ['all', 'central', 'upstream']) {
+        for (const kind of ['all', 'plugin', 'builtin']) {
             const option = el('option', '', ownerNames[kind] || '全部归属');
             option.value = kind;
             select.append(option);
@@ -315,7 +339,8 @@ const holdName = r => r.hold === 'independent' ? '独立维护' : '已忽略';
 
 function includesQuery(r, query) {
     const owner = r.owner;
-    return !query || [r.name, r.key, r.description, r.version, r.source, r.warning, ...r.differences,
+    return !query || [r.name, r.key, r.intro?.title, r.intro?.summary,
+        maintenanceNames[maintenance(r)], r.autoUpdate ? '自动更新' : '', r.description, r.version, r.source, r.warning, ...r.differences,
         owner?.label, owner?.package, owner?.version, owner?.state, owner?.family, owner?.origin,
         ...(owner?.servers || []), ...(owner?.dependencies || []), ...(owner?.optionalServers || []),
         ...r.pending.map(agentName),
@@ -454,6 +479,110 @@ function forAgent(r, id) {
     return { ...r, owner };
 }
 
+// Maintenance and delivery are separate. A collected folder does not prove authorship.
+function maintenance(r) {
+    if (external(r) || !r.managed) return ownerKind(r);
+    return ownerKind(r) === 'upstream' ? 'upstream' : r.selfMaintained ? 'self' : 'unknown';
+}
+const maintenanceNames = { self: '自制', upstream: '第三方仓库', unknown: '来源待确认' };
+
+function badgeFor(r) {
+    const kind = maintenance(r);
+    if (!maintenanceNames[kind]) return ownerBadge(r);
+    const auto = kind === 'upstream' && r.autoUpdate;
+    const label = span('origin ' + kind, glyph(auto ? 'sync' : kind), auto ? '仓库 · 自动更新' : maintenanceNames[kind]);
+    label.title = auto ? '已订阅自动更新，实际执行结果请以更新记录为准。' : kind === 'unknown'
+        ? '尚未确认维护方。收集到中央库的技能也可能来自第三方。' :
+        kind === 'self' ? '已确认由本人维护，版本写入技能文件。' : '已关联第三方来源，未确认自动更新。';
+    return label;
+}
+
+function glyph(name) {
+    const paths = {
+        design: 'M12 3 2 8l10 5 10-5-10-5ZM2 12l10 5 10-5M2 16l10 5 10-5',
+        media: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm5 4 6 4-6 4Z',
+        code: 'm7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
+        ops: 'M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1',
+        workflow: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
+        writing: 'M6 3h8l5 5v13H5V3h1m8 0v6h5M9 13h6m-6 4h4',
+        analysis: 'M4 3v17h17M9 15v-3m5 3V6m5 9V9',
+        tools: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6m-3-3h6',
+        self: 'M14 5l5 5M4 20l5-1L21 7 17 3 5 15z',
+        upstream: 'M9 15l6-6m-5-2 2-2a5 5 0 0 1 7 7l-2 2m-3 3-2 2a5 5 0 0 1-7-7l2-2',
+        sync: 'M21 5v5h-5M3 19v-5h5M4 9a8 8 0 0 1 14-3l3 4m-18 4 3 4a8 8 0 0 0 14-3',
+        unknown: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18ZM9 9a3 3 0 1 1 5 2l-2 2v1m0 3h.01',
+        series: 'M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 3h18',
+        chevron: 'm9 6 6 6-6 6',
+        warning: 'M12 3 2 20h20L12 3Zm0 6v4m0 3h.01'
+    };
+    const ns = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(ns, 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', Object.hasOwn(paths, name) ? paths[name] : paths.tools);
+    icon.append(path);
+    return icon;
+}
+
+function cardTitle(r, group) {
+    const kind = group ? 'series' : r.intro?.kind || 'tools';
+    const name = group ? group.name + ' 系列' : r.intro?.title || r.name;
+    const key = group ? repository(r) || group.origin : r.name;
+    const head = span('card-title', span('tile ' + kind, glyph(kind)),
+        span('grow', el('strong', '', name), span('skill-id', key)));
+    head.title = name + ' · ' + key;
+    return head;
+}
+
+function repository(r) {
+    if (maintenance(r) !== 'upstream') return '';
+    return (r.source || '').replace(/^https?:\/\//i, '').replace(/\/skills\/[^/]+$/, '').replace(/\.git$/, '');
+}
+
+function card(r) {
+    const head = cardTitle(r);
+    if (r.version) head.append(span('card-version', 'v' + r.version.replace(/^v(?=\d)/, '')));
+    const intro = span('card-copy', r.intro?.summary || '尚未提供中文简介。');
+    const labels = [...new Set(r.copies.map(c => agentName(c.agentId)))];
+    let status = labels.length > 2 ? labels.length + ' 个分发入口' : labels.join(' · ') || '未分发';
+    if (attention(r)) status = '需核对';
+    else if (r.pending.length) status = '待新增 ' + r.pending.length;
+    const state = span('card-state' + (attention(r) ? ' attention' : ''), status);
+    state.title = r.copies.map(c => agentName(c.agentId) + ' · ' + c.label).join('\n');
+    const footer = span('card-footer', badgeFor(r), state, glyph('chevron'));
+    if (hasMcp(r)) {
+        const label = span('mcp-pill', 'MCP');
+        label.title = connectionText([r]);
+        footer.insertBefore(label, state);
+    }
+    return [head, intro, footer];
+}
+
+function seriesCard({ items, info, linked }, hits) {
+    const r = hits[0];
+    const head = cardTitle(r, info);
+    const count = hits.length === items.length ? items.length : hits.length + ' / ' + items.length;
+    head.append(span('card-version', count + ' 项'));
+    const topics = hits.slice(0, 4).map(x => {
+        const title = x.intro?.title || x.name;
+        return title.startsWith(info.name + ' ') ? title.slice(info.name.length + 1) : title;
+    });
+    const text = '包含' + topics.join('、') + (hits.length > 4 ? '等技能。' : '。');
+    const uniform = hits.every(x => maintenance(x) === maintenance(r) && x.autoUpdate === r.autoUpdate);
+    const flag = uniform ? badgeFor(r) : span('origin unknown', '多种来源');
+    const footer = span('card-footer', flag);
+    if (linked) footer.append(span('mcp-pill', 'MCP'));
+    if (hits.some(attention)) footer.append(span('attention', '需核对'));
+    footer.append(span('card-state expand', '展开系列'), span('card-state collapse', '收起系列'), glyph('chevron'));
+    return el('summary', 'skill-card series-card', head, span('card-copy', text), footer);
+}
+
+function inState(r, state) {
+    return state === 'auto' ? r.autoUpdate : state === 'review' ? attention(r) :
+        state === 'pending' ? r.pending.length : true;
+}
+
 function list() {
     const state = pages[page];
     const id = currentAgent?.id;
@@ -464,7 +593,13 @@ function list() {
         page === 'inbox' ? discovered :
         central.concat(providers, discovered).filter(r => r.pending.includes(id) || r.copies.some(c => c.agentId === id))
             .map(r => forAgent(r, id));
-    const filters = page === 'providers' ? { '全部': () => true } : page === 'inbox'
+    const cards = page === 'library';
+    if (cards) {
+        const rank = { self: 0, upstream: 1, unknown: 2 };
+        rows.sort((a, b) => rank[maintenance(a)] - rank[maintenance(b)]);
+    }
+    const filters = cards ? { '全部': () => true, '自制': r => maintenance(r) === 'self',
+        '第三方仓库': r => maintenance(r) === 'upstream', '来源待确认': r => maintenance(r) === 'unknown' } : page === 'providers' ? { '全部': () => true } : page === 'inbox'
         ? { '待处理': r => !r.hold,
             '可归并': r => !r.hold && r.adoption?.kind === 'same',
             '需核对': r => !r.hold && attention(r), '处理记录': r => r.hold }
@@ -488,7 +623,7 @@ function list() {
     const matches = [];
     for (const section of groups) {
         if (state.mcpOnly && !section.linked) continue;
-        const hits = section.items.filter(r => includesQuery(r, query));
+        const hits = section.items.filter(r => (!cards || inState(r, state.state)) && includesQuery(r, query));
         if (hits.length) matches.push({ section, hits });
     }
     const visible = matches.flatMap(group => group.hits);
@@ -501,19 +636,21 @@ function list() {
             '没有待处理的技能' : '当前范围没有技能';
         results.append(div('empty', msg, div('bar center', action('刷新列表', 'refresh', '', 'link'))));
     } else {
-        const columns = source ? data.agents.filter(a => !a.shared &&
+        const columns = source && !cards ? data.agents.filter(a => !a.shared &&
             rows.some(r => r.pending.includes(a.id) || r.copies.some(c => c.agentId === a.id))) : [];
         const matrix = columns.length > 0 && columns.length <= 6;
         if (matrix) results.append(div('matrix head', span('grow', '技能 / 归属'), span('ver', '技能版本'),
             ...columns.map(a => span('agentcol clip', a.name)), span('flag', '状态')));
         function skillButton(r, grouped) {
-            const row = button(matrix ? 'item matrix' : 'item', () => {
+            const row = button(cards ? 'item skill-card' : matrix ? 'item matrix' : 'item', () => {
                 selected = r.id;
                 $('.selected')?.classList.remove('selected');
                 row.classList.add('selected');
                 panel(r);
                 row.scrollIntoView({ block: 'nearest' });
-            }, ...summary(r, matrix ? columns : [], grouped));
+            }, ...(cards ? card(r) : summary(r, matrix ? columns : [], grouped)));
+            row.dataset.skill = r.name;
+            row.dataset.maintenance = maintenance(r);
             row.dataset.owner = ownerKind(r);
             if (r === active) row.classList.add('selected');
             return row;
@@ -524,11 +661,12 @@ function list() {
                 results.append(skillButton(items[0], false));
                 continue;
             }
+            const members = hits.map(r => skillButton(r, true));
             const group = el('details', section.linked ? 'skill-group mcp-group' : 'skill-group',
-                el('summary', '', collectionLabel(section, hits.length), span('chevron', '›')),
-                ...hits.map(r => skillButton(r, true)));
+                cards ? seriesCard(section, hits) : el('summary', '', collectionLabel(section, hits.length), span('chevron', '›')),
+                ...(cards ? [div('card-grid members', ...members)] : members));
             group.dataset.first = items[0].id;
-            group.open = !!query || !!state.package || hits.includes(active);
+            group.open = !!query || !!state.package || hits.includes(active) || (cards && state.state !== 'all');
             group.addEventListener('toggle', () => {
                 if (!group.open && group.isConnected && group.querySelector('.selected')) {
                     closePanel();
@@ -555,14 +693,15 @@ function summary(r, columns = [], grouped = false) {
     const notes = copies.map(c => [agentName(c.agentId), version(entryVersion(r, c)), c.label].join(' '));
     notes.push(...pending.map(k => agentName(k) + ' 待新增'));
     const shared = copies.filter(c => agents.get(c.agentId)?.shared);
-    const title = span('grow', el('strong', 'clip', r.name));
-    if (ownerKind(r) !== 'local') title.append(ownerBadge(r));
+    const title = span('grow', el('strong', 'clip', r.intro?.title || r.name));
+    if (r.intro?.title && r.intro.title !== r.name) title.append(span('skill-id', r.name));
+    if (ownerKind(r) !== 'local') title.append(badgeFor(r));
     if (r.managed && !external(r) && !id && r.adoption?.following)
         title.append(span('badge following', r.adoption.kind === 'distributed'
             ? r.copies.length + ' 个分发入口' : r.adoption.following + ' 个入口跟随中央库'));
     if (external(r) && !id) title.append(span('muted provider-state', r.owner.state));
     if (hasMcp(r) && (!grouped || !external(r))) title.append(span('mcp-line', connectionText([r])));
-    if (page !== 'library' || central.length) title.append(span('muted clip', r.description || r.key || r.source));
+    if (page !== 'library' || central.length) title.append(span('muted list-copy', r.intro?.summary || '尚未提供中文简介。'));
     title.append(span('muted versions', notes.join('　')));
     if (columns.length && shared.length)
         title.append(span('muted shared', shared.map(c => agentName(c.agentId) + ' ' + version(entryVersion(r, c)) + ' ' + c.label).join('　')));
@@ -628,10 +767,20 @@ function panel(r) {
     if (!r) return;
     const close = button('link', closePanel, '关闭　×');
     close.id = 'close';
-    const body = div('panelbody', el('h2', '', r.name), el('p', 'muted', r.description));
+    const body = div('panelbody', el('h2', '', r.intro?.title || r.name));
+    if (r.intro?.title && r.intro.title !== r.name) body.append(div('path skill-id', r.name));
+    body.append(el('p', 'intro-text', r.intro?.summary || '尚未提供中文简介。'));
     const readOnly = external(r);
     pane.append(div('bar between panelbar', readOnly ? '技能详情 · 只读' : r.managed ? '技能详情' : '核对本机副本', close), body);
-    body.append(ownerBadge(r));
+    body.append(badgeFor(r));
+    if (r.managed && !readOnly) {
+        const kind = maintenance(r);
+        const info = kind === 'self' ? '已确认自维护，中央库记录版本并写入技能文件。'
+            : kind === 'upstream' ? (r.autoUpdate ? '已订阅自动更新。检测到本地修改时暂停，避免覆盖。' : '上游提供更新，未确认自动订阅。')
+            : '尚未确认作者或上游仓库。入库只代表由中央库统一分发。';
+        body.append(div('subtitle maintenance-note', info));
+        if (repository(r)) body.append(div('subtitle repo', '上游仓库　', el('strong', '', repository(r))));
+    }
     const owner = r.owner;
     if (r.adoption && !readOnly && !r.hold) body.append(adoptionNote(r));
     if (readOnly) {
@@ -655,8 +804,11 @@ function panel(r) {
         div('muted', '来自技能兼容性说明，未核实服务是否已连接。')));
     if (owner?.servers?.length) body.append(div('subtitle mcp-servers', '随包 MCP　' + owner.servers.join('、')));
     if (owner?.dependencies?.length) body.append(div('subtitle mcp-dependencies', '依赖 MCP　' + owner.dependencies.join('、')));
-    if (r.managed) body.append(div('subtitle', '中央版本　', el('strong', '', version(r.version))),
-        div('path', r.key), div('path', r.source));
+    if (r.managed) {
+        body.append(div('subtitle', '中央版本　', el('strong', '', version(r.version))));
+        if (r.key !== r.name) body.append(div('path', r.key));
+        if (r.source && r.source !== repository(r)) body.append(div('path', r.source));
+    }
     if (r.managed && r.versionNote) {
         const note = div('subtitle', r.versionNote + ' · 内容变化后刷新，自动升补丁号');
         if (r.canSelfVersion) note.append(action('设为自维护', 'self-version', r.id, 'link'));
@@ -723,7 +875,12 @@ function panel(r) {
 
 const narrow = matchMedia('(max-width: 1040px)');
 narrow.addEventListener('change', () => { $('#page').inert = !!selected && narrow.matches; });
+document.addEventListener('click', e => {
+    const alerts = $('#alerts');
+    if (alerts?.open && !alerts.contains(e.target)) alerts.open = false;
+});
 document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && $('#alerts')?.open) { $('#alerts').open = false; return; }
     if (e.key === 'Escape' && selected && !e.isComposing) closePanel();
 });
 for (const b of document.querySelectorAll('[data-page]'))

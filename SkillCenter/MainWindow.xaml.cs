@@ -30,6 +30,7 @@ public partial class MainWindow:Window
 {
     readonly List<Root> roots;
     readonly Ledger ledger;
+    readonly SkillDisplay display;
     readonly Func<CancellationToken,Task<SyncSnapshot>>? readSync;
     SyncSnapshot? sync;
     int syncRevision;
@@ -56,6 +57,7 @@ public partial class MainWindow:Window
     {
         InitializeComponent();
         this.roots=roots;
+        display=new SkillDisplay(data);
         this.readSync=readSync;
         ledger=new(data);
         ledger.Load();
@@ -160,7 +162,7 @@ public partial class MainWindow:Window
         var rows=all.Where(r=>{
             var s=r.Item;
             if(root!=null && s.Root.Directory!=root.Directory)return false;
-            if(query.Length>0 && !string.Join(" ",s.Name,s.Description,s.Folder,s.Root.Agent,s.Path,s.Source,s.Root.Owner,r.State)
+            if(query.Length>0 && !string.Join(" ",s.Name,s.Description,display.Describe(s.Name,s.Description).Summary,s.Folder,s.Root.Agent,s.Path,s.Source,s.Root.Owner,r.State)
                 .Contains(query,StringComparison.OrdinalIgnoreCase))return false;
             return Filter.SelectedIndex switch{
                 1=>r.Family.Count>1,2=>r.State=="同文异包",3=>r.State=="正文有别",4=>r.Shared,
@@ -184,7 +186,7 @@ public partial class MainWindow:Window
         Identity.Text=$"{row.Agent}    /    {row.State}    /    {(s.Version.Length==0?"未标版本":s.Version)}    /    {s.Files.Count} 个文件";
         TitleText.Text=row.Title;
         TitleText.ToolTip=row.Title;
-        Intro.Text=s.Description.Length==0?"无说明":s.Description;
+        Intro.Text=display.Describe(s.Name,s.Description).Summary;
         ShowImpact(row);
         Location.Text=$"{s.Root.Owner}    ·    {(s.Source.Length==0?"来源未确认":"来源线索 "+s.Source)}\n入口  {s.Path}"+
             (s.Linked || s.Physical!=s.Path?$"\n指向  {s.Physical}":"")+

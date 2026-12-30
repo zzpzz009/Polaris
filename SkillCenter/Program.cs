@@ -12,6 +12,9 @@ internal static class Program
     [DllImport("user32.dll")]
     static extern bool ShowWindowAsync(nint hwnd,int show);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     [STAThread]
     static void Main()
     {
@@ -24,6 +27,7 @@ internal static class Program
             }
             return;
         }
+        SetCurrentProcessExplicitAppUserModelID("Polaris.SkillCenter");
         var app=new Application();
         var data=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         app.Run(new CenterWindow(Path.Combine(data,"Programs","skillshare","skillshare.exe"),

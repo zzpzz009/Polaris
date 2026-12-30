@@ -16,6 +16,23 @@ internal static class LibraryTests
         var id = new string('A', 64);
         var found = new CatalogRow(id, false, "", "test", "", "", "", "", [], [], []);
         var managed = found with { Id = new string('B', 64), Managed = true, Key = "team__two" };
+        string directory = Directory.CreateDirectory(Path.Combine(temp, "localization")).FullName;
+        var translated = new Introduction("本地标题", "提供中文功能介绍。", "tools");
+        File.WriteAllBytes(Path.Combine(directory, "Introductions.zh-CN.json"),
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                new Dictionary<string,Introduction> { [SkillDisplay.Key("test", "Original description")] = translated }));
+        var display = new SkillDisplay(directory);
+        Check(display.Describe("test", " Original\ndescription ") == translated, "localized by source description");
+        Check(display.Describe("test", "Other description") != translated, "translation does not cross source changes");
+        Check(display.Describe("local", "原有说明。").Summary == "原有说明。", "native description preserved");
+        var profile = new SkillDisplay.Subscriptions(@"C:\pilot\central",
+            new() { ["test"]="https://github.com/example/repo.git" });
+        var upstream = managed with { Key="test", Owner=SkillOwner.Upstream, Source="github.com/example/repo/skills/test",
+            CentralSkill=new(new Root("central",@"C:\pilot\central"),"test","test","","",
+                @"C:\pilot\central\test",@"C:\pilot\central\test",false,[],[]) };
+        Check(profile.Matches(upstream) && !profile.Matches(upstream with {Source="github.com/other/repo/skills/test"}) &&
+              !profile.Matches(upstream with {Owner=SkillOwner.Central}) &&
+              !(profile with {Source=@"C:\other"}).Matches(upstream), "subscriptions require matching source, owner and repository");
         var agent = new CatalogAgent("a", "Code", "codex", "", "copy", true, false);
         var catalog = new CatalogData("v", [agent], [found,managed], []);
         Check(Library.Route("target", "a", catalog) == "/targets/codex" &&
