@@ -80,6 +80,42 @@ internal static class LibraryCountTests
             Row("single", SkillOwner.Local), Row("skipped", SkillOwner.Local) with { Hold = "ignored" },
             Row("custom", SkillOwner.Local) with { Hold = "independent" }]), externalCount, "2/1/6");
 
+        var cards = Send([
+            Row("my-drawing", SkillOwner.Central) with { SelfMaintained = true,
+                Intro = new("绘制图纸", "将尺寸标记在图纸上。", "design"), Description = "Original English" },
+            Row("remote", SkillOwner.Upstream) with { AutoUpdate = true,
+                Intro = new("远程工具", "检查上游的更新。", "tools"), Source = "github.com/example/shop/skills/remote" },
+            Row("manual", SkillOwner.Upstream), Row("collected", SkillOwner.Central) with { CanSelfVersion = true }
+        ]);
+        await Check("cards", cards, """
+            get('#results.card-grid').querySelectorAll('button.skill-card').length,
+            get('[data-skill=my-drawing] .origin').textContent === '自制',
+            get('[data-skill=remote] .origin').textContent.includes('自动更新'),
+            get('[data-skill=manual] .origin').textContent === '第三方仓库',
+            get('[data-skill=collected] .origin').textContent === '来源待确认',
+            !get('#results').textContent.includes('Original English')
+            """, "4/0/4/true/true/true/true/true");
+        await Check("Chinese search and detail", """
+            get('input').value = '尺寸';
+            get('input').dispatchEvent(new Event('input'));
+            get('#results .item').click();
+            """, """
+            get('#results').querySelectorAll('.item').length,
+            get('#panel .intro-text').textContent === '将尺寸标记在图纸上。',
+            get('#panel .skill-id').textContent
+            """, "4/0/1/true/my-drawing");
+        await Check("subscription filter", """
+            get('#close').click();
+            get('input').value = '';
+            get('input').dispatchEvent(new Event('input'));
+            get('#state-filter').value = 'auto';
+            get('#state-filter').dispatchEvent(new Event('change'));
+            get('#results .item').click();
+            """, """
+            get('#results').querySelectorAll('.item').length,
+            get('#panel .repo strong').textContent
+            """, "4/0/1/github.com/example/shop");
+
         // One collapsed local series still contains three distinct skills.
         var series = Send([Row("pack", SkillOwner.Local), Row("pack-one", SkillOwner.Local),
             Row("pack-two", SkillOwner.Local)]);

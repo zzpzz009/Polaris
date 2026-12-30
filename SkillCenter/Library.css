@@ -192,3 +192,88 @@ input { flex: 1; max-width: 300px; min-width: 165px; border: 1px solid #d8e0ec; 
     #panel { position: absolute; inset: 0 0 0 auto; width: min(525px,100%); box-shadow: -20px 0 55px #20335028 }
     #page[inert] { opacity: .5 }
 }
+
+/* Cards share the same series, filters and detail panel as the other views. */
+#alerts { margin-left: auto; font-size: 12px }
+#alerts summary { display: flex; align-items: center; gap: 6px; color: #885413; padding: 6px 10px; border-radius: 7px }
+#alerts summary:hover, #alerts[open] summary { background: #fff3da }
+#alerts svg { width: 15px; height: 15px }
+#alerts .warning {
+    position: absolute; z-index: 3; right: 24px; top: 46px; border: 1px solid #ebdfcc;
+    box-shadow: 0 12px 35px #243d6724; max-height: 65vh; overflow-y: auto;
+    width: min(460px,85vw); overflow-wrap: anywhere; background: #fffcf6; padding: 18px;
+}
+#alerts .warning p { margin: 8px 0; font-size: 12px }
+.library-page .toolbar { justify-content: flex-start; gap: 10px; margin: 19px 0 }
+.library-page .tabs { margin-right: auto; gap: 4px }
+.library-page .tab { font-weight: 500; padding: 7px 11px }
+.library-page .tab[aria-pressed=true] { font-weight: 600 }
+.library-page .tab span { font-variant-numeric: tabular-nums }
+.library-page input { flex: 1 1 185px; max-width: 250px }
+#state-filter { border: 1px solid #d8e0ec; border-radius: 8px; height: 38px; padding: 0 9px; font: inherit; font-size: 13px; color: #334b6a; background: white }
+.card-grid {
+    display: grid; grid-template-columns: repeat(auto-fill,minmax(min(290px,100%),1fr));
+    gap: 16px; align-items: stretch;
+}
+.card-grid .empty { grid-column: 1 / -1 }
+.card-grid .skill-group { min-width: 0; border: 0 }
+.card-grid .skill-card, .card-grid .skill-group .skill-card {
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
+    width: 100%; height: 100%; gap: 0; min-width: 0; padding: 18px 18px 14px;
+    background: white; border: 1px solid #dde4ee; border-radius: 15px;
+    box-shadow: 0 2px 4px #1c355307; color: #17263d; text-align: left;
+    transition: border-color .16s, box-shadow .16s, background-color .16s;
+}
+.card-grid .skill-card:hover, .card-grid .skill-group .skill-card:hover {
+    border-color: #aac3ed; box-shadow: 0 5px 16px #2c589913;
+}
+.card-grid .skill-card.selected, .card-grid .skill-group .skill-card.selected {
+    background: #f9fbff; border-color: #5785e4; box-shadow: 0 0 0 2px #dce8ff;
+}
+.card-title, .card-footer, .origin, .tile { display: flex; align-items: center }
+.card-title { gap: 11px; min-width: 0 }
+.card-title strong { display: block; font-size: 16px; font-weight: 650; color: #142a47; line-height: 1.4 }
+.tile { width: 40px; height: 40px; flex: none; justify-content: center; border-radius: 12px; color: #3866c1; background: #ebf2ff }
+.tile svg { width: 23px; height: 23px; stroke-width: 1.7 }
+.tile.design { color: #4f59db; background: #edeeff }
+.tile.media { color: #be487e; background: #ffedf5 }
+.tile.code { color: #087c79; background: #ddf7f3 }
+.tile.ops { color: #2964ba; background: #e7f2ff }
+.tile.workflow { color: #774ec4; background: #f2ebff }
+.tile.writing { color: #af5b25; background: #fff0e3 }
+.tile.analysis { color: #2874a9; background: #e3f5ff }
+.tile.series { color: #1959ba; background: #e2edff }
+.skill-id { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 12px/1.6 "Segoe UI",sans-serif; color: #687a91 }
+.card-version { flex: none; align-self: flex-start; max-width: 30%; font: 600 12px/1.7 "Segoe UI",sans-serif; color: #596e8c; font-variant-numeric: tabular-nums }
+.card-copy { display: block; margin: 14px 0 16px; min-height: 3.4em; font-size: 13px; line-height: 1.75; color: #455974 }
+.card-footer { margin-top: auto; min-height: 36px; border-top: 1px solid #eef1f6; padding-top: 12px; gap: 5px; font-size: 12px; flex-wrap: wrap }
+.origin { display: inline-flex; gap: 4px; font-size: 12px; line-height: 1.6; font-weight: 600; padding: 2px 8px; border-radius: 6px; color: #566882; background: #f0f3f8 }
+.origin svg { width: 14px; height: 14px; stroke-width: 1.9 }
+.origin.self { color: #5140ba; background: #efebff }
+.origin.upstream { color: #066a55; background: #def6ed }
+.mcp-pill { font-size: 11px; color: #08706c; font-weight: 600; margin-left: 2px }
+.card-state { font-size: 12px; margin-left: auto; color: #566b87 }
+.card-state.attention, .card-footer .attention { color: #99540e }
+.card-footer>svg { width: 14px; height: 14px; color: #8596af }
+.card-grid .skill-group .series-card { background: linear-gradient(145deg,#f3f8ff,white 63%); border-color: #cbdcf4 }
+.series-card::-webkit-details-marker { display: none }
+.series-card .card-state { color: var(--blue); font-weight: 600 }
+.skill-group:not([open]) .collapse, .skill-group[open] .expand { display: none }
+.card-grid .skill-group[open] { grid-column: 1 / -1; background: #edf3fd; border: 1px solid #d3e2f7; border-radius: 16px; padding: 0 13px 13px }
+.card-grid .skill-group[open] .series-card { height: auto; padding: 13px 5px; background: none; border: 0; box-shadow: none; flex-flow: row wrap; gap: 10px; align-items: center }
+.skill-group[open] .series-card .card-title { flex: 1; min-width: min(240px,100%) }
+.skill-group[open] .series-card .grow { flex: 0 1 auto }
+.skill-group[open] .series-card .card-copy { display: none }
+.skill-group[open] .series-card .card-footer { padding: 0; border: 0; margin: 0; gap: 10px }
+.skill-group[open] .series-card .card-footer>svg { transform: rotate(90deg) }
+.card-grid.members { gap: 12px }
+.list-copy { display: block; margin-top: 6px; line-height: 1.7; font-size: 13px; color: #455974 }
+.panelbody .skill-id { white-space: normal; font-size: 13px }
+.panelbody .intro-text { color: #455974; line-height: 1.8; margin: 13px 0 }
+.maintenance-note { color: #506782 }
+.repo strong { color: #146858 }
+@media (max-width: 1210px) {
+    .library-page .toolbar { gap: 7px; margin: 14px 0 }
+    .library-page .tab { padding-inline: 8px }
+    .card-grid { gap: 12px }
+}

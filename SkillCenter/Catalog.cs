@@ -13,6 +13,9 @@ internal sealed record CatalogRow(string Id, bool Managed, string Key, string Na
     public Adoption? Adoption { get; init; }
     internal Skill? CentralSkill { get; init; }
     public string VersionNote { get; init; } = "";
+    public Introduction? Intro { get; init; }
+    public bool SelfMaintained { get; init; }
+    public bool AutoUpdate { get; init; }
     public bool CanSelfVersion { get; init; }
     internal bool Intake => !Managed && Owner.Kind == "local";
 }

@@ -42,7 +42,7 @@ internal static class VersionTests
         book.Apply(Read(managed: false), out var written);
         Check(!written && !File.Exists(versions), "pending is excluded");
         var local = Scan();
-        Check(local.CanSelfVersion && local.Version == "0.1.0", "local only until explicit choice");
+        Check(!local.SelfMaintained && local.CanSelfVersion && local.Version == "0.1.0", "local only until explicit choice");
         var old = File.GetLastWriteTimeUtc(versions);
         Check(Scan().Version == "0.1.0" && old == File.GetLastWriteTimeUtc(versions), "no repeated writes");
         var cache = Directory.CreateDirectory(Path.Combine(directory, "__pycache__")).FullName;
@@ -62,7 +62,7 @@ internal static class VersionTests
         var initial = File.ReadAllBytes(path);
         Check(new UTF8Encoding(false).GetString(initial).Replace("  version: \"0.1.1\" # Polaris SkillCenter\r\n", "") ==
             "\uFEFF" + body, "preserve BOM, metadata, line breaks and body");
-        Check(!Scan().CanSelfVersion && Scan().Version == "0.1.1", "stable after own write");
+        Check(Scan().SelfMaintained && !Scan().CanSelfVersion && Scan().Version == "0.1.1", "stable after own write");
         File.AppendAllText(path, "change");
         Check(Scan(true).Version == "0.1.2" && Scan().Version == "0.1.2", "edit increments only once");
         File.Delete(Path.Combine(directory, "extra.md"));

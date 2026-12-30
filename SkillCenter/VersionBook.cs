@@ -191,6 +191,7 @@ internal sealed class VersionBook(string directory)
                     {
                         Version = next.Number,
                         VersionNote = next.Self ? "自维护 · 已写入 SKILL.md" : "中心记录 · 原文件未声明版本",
+                        SelfMaintained = next.Self,
                         CanSelfVersion = eligible && !request
                     };
                 }

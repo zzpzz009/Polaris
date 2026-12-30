@@ -310,7 +310,9 @@ public partial class CenterWindow : Window
                     Warnings = verified.Warnings.Union(snapshot.Warnings).ToList()
                 };
             }
-            model = decisions.Apply(snapshot);
+            var display = await Task.Run(() => new SkillDisplay(data).Apply(snapshot, providerHome), request.Token);
+            if (server != active || scanning != request || advanced) return;
+            model = decisions.Apply(display);
             await Send("ready");
         }
         catch (Exception)
